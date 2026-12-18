@@ -1,0 +1,29 @@
+pcr-data
+Copyright (C) 2026 pcr-data contributors
+
+本项目从 autopcr 的 `_download_data.py` 及其数据/资源模块迁移并重写而来，
+包含游戏数据库下载与表名还原、AssetBundle 清单解析、图片下载缓存以及
+角色识别模板构建等功能。`lib/pcr_data/data/rainbow.json` 同样来自 autopcr。
+
+上游来源与许可证：
+
+- autopcr
+  https://github.com/cc004/autopcr
+  Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
+  （CC BY-NC-SA 4.0）
+
+- pcr-account（项目结构与部分代码风格参考）
+  https://github.com/cofedream/pcr-account
+  GNU Affero General Public License v3.0
+
+许可证选择说明：
+
+1. 本项目以 GNU Affero General Public License v3.0（AGPL-3.0-only）发布，
+   与同系列的 pcr-account 保持一致。
+2. autopcr 使用 CC BY-NC-SA 4.0，其 NonCommercial 条款与 AGPL 并不完全兼容；
+   本项目只迁移其资源获取流程并重新实现，不包含 autopcr 的账号/登录栈与
+   core/sdk 协议代码。如果后续直接并入更多 autopcr 源码，需要重新评估
+   许可证兼容性，或取得版权许可。
+
+以上为项目内的许可证说明，不构成法律意见；再分发或商用前，请自行确认
+上游贡献者的授权。

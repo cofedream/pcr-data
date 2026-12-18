@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pcr-data"
+version = "0.1.0"
+description = "公主连结游戏数据与资源核心：数据库、资源清单、图标与角色识别模板"
+readme = "README.md"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.10"
+dependencies = [
+    "httpx>=0.24",
+    "msgpack>=1.0",
+    "UnityPy>=1.10.1,<1.11",
+    "Pillow>=9.5",
+    "numpy>=1.26",
+    "loguru>=0.6",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[tool.setuptools]
+package-dir = { "" = "lib" }
+packages = ["pcr_data"]
+
+[tool.setuptools.package-data]
+pcr_data = ["data/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

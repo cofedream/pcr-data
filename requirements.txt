@@ -1,0 +1,8 @@
+# pcr-data 运行时依赖（Hoshino 插件部署用）
+# 版本范围与 autopcr / HoshinoBot 当前 venv 尽量对齐；单独跑库时 pip install -e . 会自动装。
+httpx>=0.24
+msgpack>=1.0
+UnityPy>=1.10.1,<1.11
+Pillow>=9.5
+numpy>=1.26
+loguru>=0.6

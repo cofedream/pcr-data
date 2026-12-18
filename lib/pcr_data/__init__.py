@@ -1,0 +1,65 @@
+"""公主连结游戏数据与资源核心：数据库、清单、图标与角色识别模板。
+
+不依赖 Hoshino / NoneBot。Hoshino 插件壳在仓库根目录的 ``service.py``；
+其他项目只需 ``from pcr_data import get_ready_service``。
+
+典型用法::
+
+    from pcr_data import DataSettings, configure_service
+
+    service = configure_service(DataSettings.load("/path/to/data"))
+    await service.init()
+    db_path = await service.ensure_database()
+    icon = await service.get_unit_icon(100101, 3)
+    summary = await service.download_all()
+"""
+
+from .assets import AssetClient
+from .database import (
+    DatabaseManager,
+    database_path,
+    latest_cached_version,
+    list_cached_databases,
+    read_ex_equipment_ids,
+    read_ids,
+    read_unlock_unit_ids,
+    unhash_database,
+)
+from .errors import AssetError, DataError, DatabaseError
+from .images import ImageManager
+from .recognizer import UnitCell, UnitRecognizer
+from .runtime import (
+    close_service,
+    configure_service,
+    get_ready_service,
+    get_service,
+    has_service,
+)
+from .service import DataService, DownloadSummary
+from .settings import DataSettings
+
+__all__ = [
+    "AssetClient",
+    "AssetError",
+    "DataError",
+    "DataService",
+    "DataSettings",
+    "DatabaseError",
+    "DatabaseManager",
+    "DownloadSummary",
+    "ImageManager",
+    "UnitCell",
+    "UnitRecognizer",
+    "close_service",
+    "configure_service",
+    "database_path",
+    "get_ready_service",
+    "get_service",
+    "has_service",
+    "latest_cached_version",
+    "list_cached_databases",
+    "read_ex_equipment_ids",
+    "read_ids",
+    "read_unlock_unit_ids",
+    "unhash_database",
+]
