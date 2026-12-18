@@ -1,21 +1,19 @@
 """资源管理 Hoshino 插件壳：只负责指令、消息和启动钩子。
 
-核心逻辑都在 ``pcr_data`` 里；这个文件不直接碰网络、数据库和图片缓存。
-它同时负责注册进程级 ``DataService`` 单例：其他插件通过
-``pcr_data.get_ready_service()`` 拿到同一份数据目录和资源客户端。
+核心逻辑都在安装好的 ``pcr_data`` 包里；这个文件不直接碰网络、数据库和
+图片缓存，也不在 import 阶段初始化单例或修改 ``PCR_DATA_DIR``。所有插件
+通过 ``pcr_data.get_ready_service()`` 拿到同一份数据目录和资源客户端。
 """
 
 from __future__ import annotations
 
-import os
 import traceback
-from pathlib import Path
 
 from hoshino import Service
 from hoshino.typing import CommandSession, CQEvent, HoshinoBot
 from nonebot import logger, on_command, on_startup
 
-from pcr_data import DataSettings, configure_service
+from pcr_data import get_ready_service
 
 sv_help = """
 【更新pcr资源】下载/更新游戏数据库、角色图标、Ex装备图标和识别模板
@@ -24,32 +22,15 @@ sv_help = """
 
 sv = Service("pcr资源", help_=sv_help, visible=True, bundle="pcr数据")
 
-PLUGIN_ROOT = Path(__file__).resolve().parent
-
-
-def _data_dir() -> Path:
-    override = os.environ.get("PCR_DATA_DIR")
-    if override:
-        return Path(override).expanduser()
-    return PLUGIN_ROOT / "data"
-
-
-settings = DataSettings.load(_data_dir())
-service = configure_service(settings)
-
 
 @on_startup
 async def init_data_dir() -> None:
-    await service.init()
-
-
-async def _ensure_ready() -> None:
-    await service.init()
+    await get_ready_service()
 
 
 @sv.on_fullmatch("更新pcr资源")
 async def update_resources(bot: HoshinoBot, ev: CQEvent):
-    await _ensure_ready()
+    service = await get_ready_service()
     await bot.send(ev, "开始更新pcr资源，请稍候……")
     try:
         summary = await service.download_all()
@@ -61,7 +42,7 @@ async def update_resources(bot: HoshinoBot, ev: CQEvent):
 
 @sv.on_fullmatch("查看pcr资源")
 async def view_resources(bot: HoshinoBot, ev: CQEvent):
-    await _ensure_ready()
+    service = await get_ready_service()
     await bot.send(ev, service.status_text())
 
 
@@ -69,7 +50,7 @@ async def view_resources(bot: HoshinoBot, ev: CQEvent):
 async def update_resources_private(session: CommandSession):
     if session.ctx.detail_type != "private":
         return
-    await _ensure_ready()
+    service = await get_ready_service()
     await session.send("开始更新pcr资源，请稍候……")
     try:
         summary = await service.download_all()
@@ -83,5 +64,5 @@ async def update_resources_private(session: CommandSession):
 async def view_resources_private(session: CommandSession):
     if session.ctx.detail_type != "private":
         return
-    await _ensure_ready()
+    service = await get_ready_service()
     await session.send(service.status_text())

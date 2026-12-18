@@ -13,6 +13,7 @@ import argparse
 import asyncio
 from typing import List, Optional
 
+from . import __version__
 from .service import DataService
 from .settings import DataSettings
 
@@ -21,6 +22,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="pcr-data",
         description="公主连结游戏数据与资源获取工具",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
     )
     parser.add_argument(
         "--data-dir",

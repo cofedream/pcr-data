@@ -22,6 +22,9 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=7"]
 
+[project.scripts]
+pcr-data = "pcr_data.cli:main"
+
 [tool.setuptools]
 package-dir = { "" = "lib" }
 packages = ["pcr_data"]
@@ -31,3 +34,6 @@ pcr_data = ["data/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "functional: 需要联网的真实功能测试（设置 PCR_DATA_FUNCTIONAL=1 后运行）",
+]

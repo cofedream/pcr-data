@@ -8,15 +8,15 @@
 - 生成角色头像识别模板 `unit_recognizer.pkl`；
 - 提供 `DataService` API、进程级单例、命令行入口和 Hoshino 插件壳。
 
-仓库里有一个可独立使用的顶层包，外面套一个很薄的 Hoshino 插件壳：
+仓库里有一个可独立发布、独立安装的顶层包，外面套一个很薄的 Hoshino 插件壳：
 
 ```text
 pcr-data/
-├── __init__.py          # Hoshino 插件入口：把 lib/ 加进 sys.path，再 import .service
+├── __init__.py          # Hoshino 插件入口（壳）：只 import 已安装的 pcr_data
 ├── service.py           # Service("pcr资源") + 更新/查看资源指令
 ├── download_data.py     # 兼容 autopcr/_download_data.py 的快速入口
 ├── lib/
-│   └── pcr_data/        # 数据与资源核心（不 import bot 框架）
+│   └── pcr_data/        # 数据与资源核心（不 import bot 框架，pip 包本体）
 │       ├── settings.py  # 数据目录与环境变量
 │       ├── assets.py    # 清单解析、资源下载、Unity 资源解析
 │       ├── database.py  # 数据库下载/版本选择/表名还原/ID 查询
@@ -24,49 +24,47 @@ pcr-data/
 │       ├── recognizer.py# 角色识别模板构建
 │       ├── service.py   # DataService：统一资源获取入口
 │       ├── runtime.py   # 进程级 DataService 单例
-│       ├── cli.py       # python -m pcr_data
+│       ├── cli.py       # python -m pcr_data / pcr-data 命令
 │       └── data/rainbow.json
-├── tests/               # pytest / unittest
-├── pyproject.toml       # 安装 pcr_data 包
+├── tests/               # pytest / unittest（含联网功能测试）
+├── pyproject.toml       # 打包 pcr-data 发行版（版本号唯一来源）
 └── requirements.txt
 ```
 
 > 为什么库放在 `lib/`：Hoshino 的插件加载器会把插件目录下每个带 `__init__.py` 的子包当成子插件导入。放在没有 `__init__.py` 的 `lib/` 里，既能 `import pcr_data`，又不会被重复导入成 `hoshino.modules.pcr_data.pcr_data`。
+>
+> 插件壳不再把 `lib/` 注入 `sys.path`，也不在 import 阶段改写 `PCR_DATA_DIR`；它和业务插件一样，只 import **按版本安装好的** `pcr_data` 包。这样不会出现「venv 里装了一个版本、仓库目录里又跑另一份」的双来源问题。
 
 ## 安装
 
-### 作为 Hoshino 插件
+### 按版本安装（推荐）
+
+发版以 Git tag 为准（版本号见 `pyproject.toml`，当前为 `0.1.0`）：
 
 ```bash
+# 在 HoshinoBot（或任何消费方）的 venv 里：
+pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.1.0"
+```
+
+- **始终 pin 到 tag，不要写 `@main`**：tag 不可变，`pip freeze` 可复现；`@main` 还会遇到「版本号没变，pip 认为已满足不去拉新提交」的问题。
+- 其他插件在自己的依赖里声明同一个 pin（例如 `requirements.txt`）+ 用到的版本范围；整个 bot 进程只装一份 `pcr-data`。
+- 未安装时，其他插件 `from pcr_data import ...` 会直接 `ModuleNotFoundError`，而不是悄悄落到某个仓库副本上。
+- 后续如果发布到 PyPI，可以改用 `pcr-data==0.1.0`，语义相同。
+
+### 本地开发 / 作为 Hoshino 插件部署
+
+```bash
+# 在仓库根目录，本地开发用 editable：
+pip install -e ".[dev]"
+
+# 部署插件壳（Hoshino 侧）：
 cd HoshinoBot/hoshino/modules
-git clone <repo-url> pcr_data
+git clone <repo-url> pcr-data     # 或 symlink 到已有 checkout
 ```
 
-然后在 Hoshino 的 `config.py` 里把 `pcr_data` 加进 `MODULES_ON`：
-
-```python
-MODULES_ON = {
-    # ...
-    "pcr_data",
-}
-```
-
-插件入口会自动把 `lib/` 加到 `sys.path`，**不需要**先 `pip install` 就能加载。运行时依赖见 `requirements.txt`（httpx / msgpack / UnityPy / Pillow / numpy / loguru）。
-
-> 如果**其他插件**也要 `from pcr_data import ...` 共享同一份缓存，建议仍然执行 `pip install -e`。插件壳的 `sys.path` 注入只在它自己被 import 之后生效，而 Hoshino 按插件名排序加载，先加载的插件顶层 import `pcr_data` 可能失败。
+然后在 Hoshino 的 `config.py` 里把插件目录名加进 `MODULES_ON`（与目录名一致，例如 `"pcr-data"`）。壳本身不携带依赖解析逻辑，**部署前必须先在 bot 的 venv 里按上面的方式装好某个版本的 `pcr-data`**；运行时依赖（httpx / msgpack / UnityPy / Pillow / numpy / loguru）会随发行版一起安装。
 
 ### 作为库（autopcr 适配层、独立脚本）
-
-```bash
-# 其他项目依赖本仓库时用仓库地址：
-pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@main"
-
-# 本地开发需要改代码时用 editable：
-pip install -e /path/to/pcr-data
-
-# 或者只装运行时依赖：
-pip install -r /path/to/pcr-data/requirements.txt
-```
 
 安装后可以直接：
 
@@ -76,7 +74,7 @@ from pcr_data import DataSettings, DataService, configure_service
 
 ## 数据目录
 
-数据库、资源清单、图片和识别模板默认放在 `~/.pcr_data`（Hoshino 插件壳在 import 时会把 `PCR_DATA_DIR` 默认设为插件目录下的 `data/`）。目录布局与 autopcr 的 `cache/` 兼容，已有 autopcr 缓存可以直接把 `PCR_DATA_DIR` 指过去复用：
+数据库、资源清单、图片和识别模板默认放在 `~/.pcr_data`；所有插件应通过部署环境统一设置 `PCR_DATA_DIR`（例如写在 HoshinoBot 的环境里），不要在插件 import 时各自改写。目录布局与 autopcr 的 `cache/` 兼容，已有 autopcr 缓存可以直接把 `PCR_DATA_DIR` 指过去复用：
 
 ```text
 pcr_data/
@@ -107,8 +105,10 @@ pcr_data/
 # 完整流程，等价于 autopcr 的 _download_data.py：
 # 数据库 -> 全部角色 1/3/6 星图标 -> 识别模板 -> 全部 Ex 装备图标
 python -m pcr_data download
+pcr-data download                       # 安装后等价的 console script
 python download_data.py                  # 同样的等价入口
 
+pcr-data --version                       # 查看当前安装的发行版版本
 python -m pcr_data status                # 查看本地缓存状态
 python -m pcr_data db --update           # 检查线上最新版本并更新数据库
 python -m pcr_data db --version 202612111840
@@ -249,7 +249,8 @@ icon = await service.get_unit_icon(100101, 3)
 - **不依赖 SQLAlchemy**：只读取少量 ID 列表，直接用标准库 `sqlite3`，避免引入 autopcr 庞大的 ORM 模型；
 - **缓存兼容 autopcr**：图片文件名、清单 compact 缓存格式、数据库文件名和识别模板路径都与 autopcr 保持一致；
 - **单图失败降级**：图标下载/解析失败返回 `None` 并记日志，不阻断批量任务；
-- **不偷偷建后台任务**：所有网络与文件操作都在显式调用的方法里完成。
+- **不偷偷建后台任务**：所有网络与文件操作都在显式调用的方法里完成；
+- **壳不劫持导入**：`lib/` 只通过 pip 发行版对外提供，插件壳不修改 `sys.path` / `PCR_DATA_DIR`，也不在 import 阶段初始化单例，避免进程里出现两份 `pcr_data`。
 
 ## 开发
 
@@ -262,13 +263,29 @@ pytest -q
 ```
 
 - 需要 Python >= 3.10。
-- 测试不联网：清单、数据库、图片、识别特征全部用 fake / mock 覆盖。
+- 默认测试不联网：清单、数据库、图片、识别特征全部用 fake / mock 覆盖。
+- 联网功能测试单独一组（真实下载数据库、解析 Ex 装备、下载并解析角色图标），默认跳过：
+
+```bash
+PCR_DATA_FUNCTIONAL=1 pytest -m functional -q
+```
+
 - 单独跑某个文件：`pytest tests/test_service.py -q`。
 
-其他项目依赖本仓库时，**用仓库地址而不是相对路径**：
+### 版本与发布
+
+版本号只在 `pyproject.toml` 的 `[project] version` 维护；发版流程：
+
+1. 更新 `pyproject.toml` 的版本号（遵循 SemVer：破坏性改动升 minor、修复升 patch，0.x 阶段 minor 也可能不兼容），更新 `CHANGELOG.md`；
+2. `pytest -q` 与 `PCR_DATA_FUNCTIONAL=1 pytest -m functional -q` 通过；
+3. 提交并打 annotated tag：`git tag -a v0.1.0 -m "pcr-data 0.1.0"`；
+4. 推送 `main` 和 tag：`git push origin main --follow-tags`；
+5. 消费方按 tag 安装：`pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.1.0"`。
+
+其他项目依赖本仓库时，**用仓库地址 + 版本 tag，不要用相对路径或 `@main`**：
 
 ```text
-pcr-data @ git+https://github.com/cofedream/pcr-data.git@main
+pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.1.0
 ```
 
 本地开发需要改 pcr-data 时，再在目标项目的 venv 里用 `pip install -e /path/to/pcr-data` 覆盖；不要把 `-e ../pcr-data` 写进提交的依赖文件。

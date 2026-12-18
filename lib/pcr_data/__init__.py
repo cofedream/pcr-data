@@ -14,6 +14,8 @@
     summary = await service.download_all()
 """
 
+from importlib.metadata import PackageNotFoundError, version as _dist_version
+
 from .assets import AssetClient
 from .database import (
     DatabaseManager,
@@ -41,7 +43,13 @@ from .runtime import (
 from .service import DataService, DownloadSummary
 from .settings import DataSettings
 
+try:
+    __version__ = _dist_version("pcr-data")
+except PackageNotFoundError:  # 源码目录直接运行（未安装）时的兜底
+    __version__ = "0.0.0+unknown"
+
 __all__ = [
+    "__version__",
     "AssetClient",
     "AssetError",
     "DataError",
