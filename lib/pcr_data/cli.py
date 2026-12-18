@@ -40,6 +40,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("status", help="查看本地缓存状态")
 
+    migrate = sub.add_parser("migrate", help="从 autopcr 缓存目录迁移/合并数据")
+    migrate.add_argument("source", help="autopcr 缓存目录（或 autopcr 仓库根目录）")
+
     database = sub.add_parser("db", help="准备或更新游戏数据库")
     database.add_argument("--version", type=int, default=None, help="指定数据库版本")
     database.add_argument("--update", action="store_true", help="强制检查线上最新版本")
@@ -97,6 +100,10 @@ async def _run(args: argparse.Namespace) -> int:
         command = args.command or "download"
         if command == "status":
             print(service.status_text())
+            return 0
+        if command == "migrate":
+            summary = await service.migrate_from_autopcr(args.source)
+            print(summary.text())
             return 0
         if command == "download":
             summary = await service.download_all(progress=_progress)

@@ -35,6 +35,23 @@ class UnitCell:
     md5: str
 
 
+class _TemplateUnpickler(pickle.Unpickler):
+    """兼容读取 autopcr 旧缓存里的 ``autopcr.util.unit_recognizer.UnitCell``。
+
+    两个类字段完全一致，映射到本地 ``UnitCell`` 后可直接复用，不需要
+    import autopcr 或重新生成模板。
+    """
+
+    def find_class(self, module: str, name: str):
+        if name == "UnitCell" and (
+            module == "pcr_data.recognizer"
+            or module.endswith(".unit_recognizer")
+            or module.endswith(".recognizer")
+        ):
+            return UnitCell
+        return super().find_class(module, name)
+
+
 class UnitRecognizer:
     """角色图标模板仓库；负责按数据库角色列表增量补齐模板。"""
 
@@ -146,7 +163,7 @@ class UnitRecognizer:
             return {}
         try:
             with open(self.data_path, "rb") as fp:
-                data = pickle.load(fp)
+                data = _TemplateUnpickler(fp).load()
             if not isinstance(data, dict):
                 logger.warning(f"识别模板缓存格式不正确，已忽略：{self.data_path}")
                 return {}

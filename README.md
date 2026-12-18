@@ -39,17 +39,17 @@ pcr-data/
 
 ### 按版本安装（推荐）
 
-发版以 Git tag 为准（版本号见 `pyproject.toml`，当前为 `0.1.0`）：
+发版以 Git tag 为准（版本号见 `pyproject.toml`，当前为 `0.2.0`）：
 
 ```bash
 # 在 HoshinoBot（或任何消费方）的 venv 里：
-pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.1.0"
+pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.2.0"
 ```
 
 - **始终 pin 到 tag，不要写 `@main`**：tag 不可变，`pip freeze` 可复现；`@main` 还会遇到「版本号没变，pip 认为已满足不去拉新提交」的问题。
 - 其他插件在自己的依赖里声明同一个 pin（例如 `requirements.txt`）+ 用到的版本范围；整个 bot 进程只装一份 `pcr-data`。
 - 未安装时，其他插件 `from pcr_data import ...` 会直接 `ModuleNotFoundError`，而不是悄悄落到某个仓库副本上。
-- 后续如果发布到 PyPI，可以改用 `pcr-data==0.1.0`，语义相同。
+- 后续如果发布到 PyPI，可以改用 `pcr-data==0.2.0`，语义相同。
 
 ### 本地开发 / 作为 Hoshino 插件部署
 
@@ -74,7 +74,14 @@ from pcr_data import DataSettings, DataService, configure_service
 
 ## 数据目录
 
-数据库、资源清单、图片和识别模板默认放在 `~/.pcr_data`；所有插件应通过部署环境统一设置 `PCR_DATA_DIR`（例如写在 HoshinoBot 的环境里），不要在插件 import 时各自改写。目录布局与 autopcr 的 `cache/` 兼容，已有 autopcr 缓存可以直接把 `PCR_DATA_DIR` 指过去复用：
+数据库、资源清单、图片和识别模板默认放在 `~/.pcr_data`；所有插件应通过部署环境统一设置 `PCR_DATA_DIR`（例如写在 HoshinoBot 的环境里），不要在插件 import 时各自改写。目录布局与 autopcr 的 `cache/` 兼容，已有 autopcr 缓存可以直接迁移/合并进来（不会重新下载）：
+
+```bash
+python -m pcr_data migrate /path/to/autopcr/cache
+# 也可以传 autopcr 仓库根目录：python -m pcr_data migrate /path/to/autopcr
+```
+
+迁移只复制目标缺失的数据库、资源清单和图片；`unit_recognizer.pkl` 里的 `autopcr.util.unit_recognizer.UnitCell` 会自动转换成 `pcr_data.UnitCell` 并按 key 合并。目标已有的文件保留不动，可重复执行。autopcr 适配层首次启动且目标目录还没有数据库时也会自动执行同样的迁移。
 
 ```text
 pcr_data/
@@ -110,6 +117,7 @@ python download_data.py                  # 同样的等价入口
 
 pcr-data --version                       # 查看当前安装的发行版版本
 python -m pcr_data status                # 查看本地缓存状态
+python -m pcr_data migrate /path/to/autopcr/cache  # 从 autopcr 缓存迁移/合并
 python -m pcr_data db --update           # 检查线上最新版本并更新数据库
 python -m pcr_data db --version 202612111840
 python -m pcr_data manifest              # 加载并缓存当前资源清单
@@ -278,14 +286,14 @@ PCR_DATA_FUNCTIONAL=1 pytest -m functional -q
 
 1. 更新 `pyproject.toml` 的版本号（遵循 SemVer：破坏性改动升 minor、修复升 patch，0.x 阶段 minor 也可能不兼容），更新 `CHANGELOG.md`；
 2. `pytest -q` 与 `PCR_DATA_FUNCTIONAL=1 pytest -m functional -q` 通过；
-3. 提交并打 annotated tag：`git tag -a v0.1.0 -m "pcr-data 0.1.0"`；
+3. 提交并打 annotated tag：`git tag -a v0.2.0 -m "pcr-data 0.2.0"`；
 4. 推送 `main` 和 tag：`git push origin main --follow-tags`；
-5. 消费方按 tag 安装：`pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.1.0"`。
+5. 消费方按 tag 安装：`pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.2.0"`。
 
 其他项目依赖本仓库时，**用仓库地址 + 版本 tag，不要用相对路径或 `@main`**：
 
 ```text
-pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.1.0
+pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.2.0
 ```
 
 本地开发需要改 pcr-data 时，再在目标项目的 venv 里用 `pip install -e /path/to/pcr-data` 覆盖；不要把 `-e ../pcr-data` 写进提交的依赖文件。

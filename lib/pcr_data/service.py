@@ -35,6 +35,7 @@ from .database import (
     read_unlock_unit_ids,
 )
 from .images import ImageManager
+from .migrate import MigrationSummary, migrate_autopcr_cache
 from .recognizer import UnitRecognizer
 from .settings import DataSettings
 
@@ -99,6 +100,15 @@ class DataService:
     async def close(self) -> None:
         await self.assets.close()
 
+    async def migrate_from_autopcr(self, source_dir: str | Path) -> MigrationSummary:
+        """从 autopcr 缓存目录迁移/合并数据（不重新下载）。"""
+        await self.init()
+        summary = migrate_autopcr_cache(self.settings, source_dir)
+        if self.recognizer.data_path == self.settings.recognizer_path:
+            self.recognizer._loaded = False
+            self.recognizer._templates = {}
+        return summary
+
     # ------------------------------------------------------------ 数据库与清单
 
     @property
@@ -117,11 +127,22 @@ class DataService:
         return await self.assets.latest_manifest_version()
 
     async def ensure_database(
-        self, version: Optional[int] = None, *, force_update: bool = False
+        self,
+        version: Optional[int] = None,
+        *,
+        force_update: bool = False,
+        load_manifest: bool = True,
     ) -> Path:
-        """确保数据库可用：本地有最新版就直接用，缺失或强制更新时再下载。"""
+        """确保数据库可用：本地有最新版就直接用，缺失或强制更新时再下载。
+
+        ``load_manifest=False`` 时只准备数据库，资源清单等首次获取图片时再加载。
+        """
         await self.init()
-        return await self.database.ensure(version, force_update=force_update)
+        return await self.database.ensure(
+            version,
+            force_update=force_update,
+            load_manifest=load_manifest,
+        )
 
     async def update_database(self) -> Path:
         """查询线上最新版本并更新数据库。"""

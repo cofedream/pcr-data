@@ -1,13 +1,17 @@
 """UnitRecognizer：特征形状、增量模板更新与持久化。"""
 
+import pickle
+import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
 
-from pcr_data import UnitRecognizer
+from pcr_data import UnitCell, UnitRecognizer
 
 
 def gradient_image(width=128, height=128, seed=0):
@@ -93,6 +97,38 @@ class RecognizerUpdateTests(unittest.IsolatedAsyncioTestCase):
 
             count = await recognizer.update([100101], getter)
             self.assertEqual(count, 2)
+
+    def test_loads_autopcr_unit_cell_cache_directly(self):
+        """直接读取 autopcr 缓存的 UnitCell 类路径，不需要先 migrate。"""
+
+        class FakeUnitCell:
+            pass
+
+        FakeUnitCell.__module__ = "autopcr.util.unit_recognizer"
+        FakeUnitCell.__qualname__ = "UnitCell"
+        module = types.ModuleType("autopcr.util.unit_recognizer")
+        module.UnitCell = FakeUnitCell
+        obj = FakeUnitCell()
+        obj.hist = np.zeros((30, 32), dtype=np.float32)
+        obj.template = np.zeros((71, 89), dtype=np.uint8)
+        obj.arr_hash = np.zeros((256,), dtype=np.uint8)
+        obj.md5 = "0" * 32
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "unit_recognizer.pkl"
+            with patch.dict(
+                sys.modules,
+                {
+                    "autopcr": types.ModuleType("autopcr"),
+                    "autopcr.util": types.ModuleType("autopcr.util"),
+                    "autopcr.util.unit_recognizer": module,
+                },
+            ):
+                with open(path, "wb") as fp:
+                    pickle.dump({100131: obj}, fp)
+            templates = UnitRecognizer(path).templates
+            self.assertEqual(set(templates), {100131})
+            self.assertIsInstance(templates[100131], UnitCell)
+            self.assertEqual(templates[100131].md5, "0" * 32)
 
     async def test_force_rebuild_all(self):
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -202,6 +202,18 @@ class DatabaseManagerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(assets.versions[-1], 202601010000)
             self.assertEqual(assets.loaded[-1], 202601010000)
 
+    async def test_can_skip_manifest_load_for_cached_db(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings = DataSettings.load(tmpdir)
+            cached = database_path(settings.db_dir, 202601010000)
+            write_unhashed_db(cached)
+            assets = FakeAssets(latest=999)
+            manager = DatabaseManager(settings, assets)
+            path = await manager.ensure(load_manifest=False)
+            self.assertEqual(path, cached)
+            self.assertEqual(assets.versions[-1], 202601010000)
+            self.assertEqual(assets.loaded, [])
+
     async def test_downloads_and_unhashes_when_missing(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             source = Path(tmpdir) / "source.db"

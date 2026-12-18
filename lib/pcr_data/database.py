@@ -361,13 +361,16 @@ class DatabaseManager:
         version: Optional[int] = None,
         *,
         force_update: bool = False,
+        load_manifest: bool = True,
     ) -> Path:
         """确保对应版本的数据库存在并可用，返回数据库路径。
 
         - ``force_update=True``：先查询线上最新 manifest 版本，存在新版本就下载；
         - ``version=None`` 且本地已有数据库：沿用本地最新版本（与 autopcr 的
           ``db_start`` 行为一致，不额外发请求）；
-        - 本地没有数据库：查询线上最新版本并下载。
+        - 本地没有数据库：查询线上最新版本并下载；
+        - ``load_manifest=False``：只准备数据库，不立刻加载资源清单（调用方
+          可以等到真正需要图片资源时再懒加载，离线也能先启动）。
         """
         if force_update:
             version = await self.assets.latest_manifest_version()
@@ -384,7 +387,8 @@ class DatabaseManager:
         self.ver = version
         self.path = path
         self.assets.set_version(version)
-        await self.assets.ensure_loaded(version)
+        if load_manifest:
+            await self.assets.ensure_loaded(version)
         return path
 
     async def _download(self, version: int, path: Path) -> None:

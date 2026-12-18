@@ -32,6 +32,7 @@ from .database import (
 )
 from .errors import AssetError, DataError, DatabaseError
 from .images import ImageManager
+from .migrate import MigrationSummary, migrate_autopcr_cache
 from .recognizer import UnitCell, UnitRecognizer
 from .runtime import (
     close_service,
@@ -60,6 +61,7 @@ __all__ = [
     "DownloadSummary",
     "ExEquipmentInfo",
     "ImageManager",
+    "MigrationSummary",
     "UnitCell",
     "UnitRecognizer",
     "close_service",
@@ -70,6 +72,7 @@ __all__ = [
     "has_service",
     "latest_cached_version",
     "list_cached_databases",
+    "migrate_autopcr_cache",
     "read_equipment_ids",
     "read_ex_equipment",
     "read_ex_equipment_ids",

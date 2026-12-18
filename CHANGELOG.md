@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- 新增 `migrate` 命令 / `migrate_autopcr_cache()` / `service.migrate_from_autopcr()`：复用 autopcr 的 `db/`、`manifest/`、`image/` 与 `unit_recognizer.pkl` 缓存，自动转换识别模板类路径并合并，目标已有文件不覆盖。
+- `UnitRecognizer` 直接读取 autopcr 旧缓存的 `autopcr.util.unit_recognizer.UnitCell` 类路径，autopcr 适配层无需先 migrate 也能复用已有识别模板。
+- `ensure_database()` / `DatabaseManager.ensure()` 新增 `load_manifest=False` 选项：只准备数据库、延迟到首次获取图片时再加载资源清单，离线也能先启动。
+- 补充 Ex 装备/彩装信息 API（`ExEquipmentInfo`、`get_ex_equipment_info`、`list_ex_equipment`）与普通装备图标 API（`get_equipment_icon`、`read_equipment_ids`）。
+
 ## 0.1.0
 
 首个按版本发布的版本。
