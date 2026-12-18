@@ -180,9 +180,14 @@ class AssetClientTests(unittest.IsolatedAsyncioTestCase):
                 mock.call_args_list[1].args[0],
                 "a/icon_icon_extra_equip_4101101.unity3d",
             )
-            await client.get_image("unit_icon", "unit_100131.png")
+            self.assertEqual(await client.equipment_icon(140000), "img")
             self.assertEqual(
                 mock.call_args_list[2].args[0],
+                "a/icon_icon_equipment_140000.unity3d",
+            )
+            await client.get_image("unit_icon", "unit_100131.png")
+            self.assertEqual(
+                mock.call_args_list[3].args[0],
                 "a/unit_icon_unit_100131.unity3d",
             )
 

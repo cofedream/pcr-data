@@ -436,6 +436,12 @@ class AssetClient:
             f"a/unit_icon_unit_{unit_id}.unity3d"
         )
 
+    async def equipment_icon(self, equip_id: int) -> Optional[Any]:
+        """下载并返回普通装备图标的 PIL Image；资源不存在时返回 None。"""
+        return await self.download_texture(
+            f"a/icon_icon_equipment_{equip_id}.unity3d"
+        )
+
     async def ex_equip_icon(self, equip_id: int) -> Optional[Any]:
         """下载并返回指定 Ex 装备图标的 PIL Image；资源不存在时返回 None。"""
         return await self.download_texture(

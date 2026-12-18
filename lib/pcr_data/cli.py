@@ -45,13 +45,35 @@ def _build_parser() -> argparse.ArgumentParser:
     unit.add_argument("unit_id", type=int)
     unit.add_argument("--star", type=int, default=3, choices=(1, 3, 6))
 
+    equipment = sub.add_parser("equipment-icon", help="获取普通装备图标并打印缓存路径")
+    equipment.add_argument("equip_id", type=int)
+
     ex_equip = sub.add_parser("ex-equip-icon", help="获取 Ex 装备图标并打印缓存路径")
     ex_equip.add_argument("equip_id", type=int)
+
+    ex_info = sub.add_parser("ex-equip-info", help="查看 Ex 装备信息")
+    ex_info.add_argument("equip_ids", type=int, nargs="+")
+
+    ex_list = sub.add_parser("ex-equip-list", help="列出 Ex 装备信息")
+    ex_list.add_argument("--rarity", type=int, default=None, help="按稀有度过滤，彩装为 5")
+    ex_list.add_argument("--category", type=int, default=None, help="按类别编号过滤")
 
     recognizer = sub.add_parser("recognizer", help="生成角色识别模板")
     recognizer.add_argument("--force", action="store_true", help="忽略已有模板重新生成")
 
     return parser
+
+
+def _print_ex_equipment(info) -> None:
+    category = info.category_name or str(info.category)
+    if info.category_base:
+        category += f"/{info.category_base}"
+    print(f"{info.ex_equipment_id}  {info.name}  ★{info.rarity}  [{category}]")
+    if info.description:
+        print("  " + info.description.replace("\\n", "\n  "))
+    if info.default_stats or info.max_stats:
+        print(f"  基础属性：{info.default_stats}")
+        print(f"  满强化属性：{info.max_stats}")
 
 
 def _progress(stage: str, current: int, total: int) -> None:
@@ -92,12 +114,37 @@ async def _run(args: argparse.Namespace) -> int:
                 return 1
             print(f"角色图标已缓存：{service.images.unit_icon_path(args.unit_id, args.star)}")
             return 0
+        if command == "equipment-icon":
+            image = await service.get_equipment_icon(args.equip_id)
+            if image is None:
+                print("装备图标获取失败")
+                return 1
+            print(f"装备图标已缓存：{service.images.equipment_icon_path(args.equip_id)}")
+            return 0
         if command == "ex-equip-icon":
             image = await service.get_ex_equip_icon(args.equip_id)
             if image is None:
                 print("Ex 装备图标获取失败")
                 return 1
             print(f"Ex 装备图标已缓存：{service.images.ex_equip_icon_path(args.equip_id)}")
+            return 0
+        if command == "ex-equip-info":
+            missing = 0
+            for equip_id in args.equip_ids:
+                info = await service.get_ex_equipment_info(equip_id)
+                if info is None:
+                    print(f"{equip_id}：不存在")
+                    missing += 1
+                else:
+                    _print_ex_equipment(info)
+            return 1 if missing else 0
+        if command == "ex-equip-list":
+            items = await service.list_ex_equipment(
+                rarity=args.rarity, category=args.category
+            )
+            for info in items:
+                _print_ex_equipment(info)
+            print(f"共 {len(items)} 件 Ex 装备")
             return 0
         if command == "recognizer":
             count = await service.update_unit_recognizer(force=args.force)

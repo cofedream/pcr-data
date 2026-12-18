@@ -33,6 +33,13 @@ def write_unhashed_db(path: Path):
             [(100201, "B"), (100101, "A"), (100101, "dup")],
         )
         conn.execute(
+            "CREATE TABLE equipment_data (equipment_id INTEGER PRIMARY KEY)"
+        )
+        conn.executemany(
+            "INSERT INTO equipment_data(equipment_id) VALUES (?)",
+            [(140000,), (140001,)],
+        )
+        conn.execute(
             "CREATE TABLE ex_equipment_data (ex_equipment_id INTEGER PRIMARY KEY)"
         )
         conn.executemany(
@@ -77,7 +84,63 @@ class DatabaseHelperTests(unittest.TestCase):
             path = Path(tmpdir) / "202601010000.db"
             write_unhashed_db(path)
             self.assertEqual(read_unlock_unit_ids(path), [100101, 100201])
+            from pcr_data import read_equipment_ids
+
+            self.assertEqual(read_equipment_ids(path), [140000, 140001])
             self.assertEqual(read_ex_equipment_ids(path), [4101101, 4101201])
+
+    def test_read_ex_equipment_with_category_and_filters(self):
+        from pcr_data import read_ex_equipment
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "ex.db"
+            conn = sqlite3.connect(str(path))
+            try:
+                conn.execute(
+                    "CREATE TABLE ex_equipment_data ("
+                    "ex_equipment_id INTEGER PRIMARY KEY, name TEXT, rarity INTEGER, "
+                    "category INTEGER, description TEXT, talent_id INTEGER, "
+                    "restriction_id INTEGER, is_force_protected INTEGER, "
+                    "clan_battle_equip_flag INTEGER, passive_skill_id_1 INTEGER, "
+                    "passive_skill_id_2 INTEGER, default_magic_str INTEGER, "
+                    "max_magic_str INTEGER, max_rank_flag INTEGER)"
+                )
+                conn.execute(
+                    "CREATE TABLE ex_equipment_category ("
+                    "category INTEGER PRIMARY KEY, category_name TEXT, "
+                    "category_base TEXT, outline TEXT)"
+                )
+                conn.execute(
+                    "INSERT INTO ex_equipment_category VALUES (109, '杖', 'red', '#D23232')"
+                )
+                conn.execute(
+                    "INSERT INTO ex_equipment_data VALUES "
+                    "(4109501, '霸瞳神杖 天之御柱', 5, 109, 'desc', 0, 0, 0, 0, 4109501, 0, 468, 468, 0)"
+                )
+                conn.execute(
+                    "INSERT INTO ex_equipment_data VALUES "
+                    "(4101101, '木剑', 1, 109, 'desc', 0, 0, 0, 0, 4101101, 0, 10, 20, 0)"
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            items = read_ex_equipment(path)
+            self.assertEqual([item.ex_equipment_id for item in items], [4101101, 4109501])
+            rainbow = read_ex_equipment(path, rarity=5)
+            self.assertEqual(len(rainbow), 1)
+            info = rainbow[0]
+            self.assertEqual(info.name, "霸瞳神杖 天之御柱")
+            self.assertEqual(info.category_name, "杖")
+            self.assertEqual(info.category_base, "red")
+            self.assertEqual(info.default_stats["magic_str"], 468)
+            self.assertEqual(info.max_stats["magic_str"], 468)
+            self.assertEqual(info.to_dict()["rarity"], 5)
+            self.assertEqual(
+                [item.ex_equipment_id for item in read_ex_equipment(path, equip_id=4101101)],
+                [4101101],
+            )
+            self.assertEqual(read_ex_equipment(path, category=999), [])
 
     def test_unhash_database_restores_table_and_column(self):
         with tempfile.TemporaryDirectory() as tmpdir:

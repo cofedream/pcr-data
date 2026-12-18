@@ -26,8 +26,11 @@ from loguru import logger
 from .assets import AssetClient
 from .database import (
     DatabaseManager,
+    ExEquipmentInfo,
     latest_cached_version,
     list_cached_databases,
+    read_equipment_ids,
+    read_ex_equipment,
     read_ex_equipment_ids,
     read_unlock_unit_ids,
 )
@@ -149,16 +152,43 @@ class DataService:
         db_path = await self.ensure_database()
         return read_unlock_unit_ids(db_path)
 
+    async def get_equipment_ids(self) -> List[int]:
+        """读取所有普通装备 ID（``equipment_data.equipment_id``）。"""
+        db_path = await self.ensure_database()
+        return read_equipment_ids(db_path)
+
     async def get_ex_equipment_ids(self) -> List[int]:
         """读取所有 Ex 装备 ID（``ex_equipment_data.ex_equipment_id``）。"""
         db_path = await self.ensure_database()
         return read_ex_equipment_ids(db_path)
+
+    async def get_ex_equipment_info(
+        self, equip_id: int
+    ) -> Optional[ExEquipmentInfo]:
+        """读取单件 Ex 装备的完整信息；不存在时返回 None。"""
+        db_path = await self.ensure_database()
+        items = read_ex_equipment(db_path, equip_id=equip_id)
+        return items[0] if items else None
+
+    async def list_ex_equipment(
+        self,
+        *,
+        rarity: Optional[int] = None,
+        category: Optional[int] = None,
+    ) -> List[ExEquipmentInfo]:
+        """列出 Ex 装备信息；彩装（EX★5）传 ``rarity=5``。"""
+        db_path = await self.ensure_database()
+        return read_ex_equipment(db_path, rarity=rarity, category=category)
 
     # ------------------------------------------------------------ 图片资源
 
     async def get_unit_icon(self, unit_id: int, star: int = 3) -> Optional[Any]:
         await self.ensure_manifest()
         return await self.images.get_unit_icon(unit_id, star)
+
+    async def get_equipment_icon(self, equip_id: int) -> Optional[Any]:
+        await self.ensure_manifest()
+        return await self.images.get_equipment_icon(equip_id)
 
     async def get_ex_equip_icon(self, equip_id: int) -> Optional[Any]:
         await self.ensure_manifest()

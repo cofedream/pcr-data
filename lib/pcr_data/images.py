@@ -46,6 +46,9 @@ class ImageManager:
         unit = self.normalize_unit_icon(unit_id, star)
         return self.path / f"unit_icon_unit_{unit}.png"
 
+    def equipment_icon_path(self, equip_id: int) -> Path:
+        return self.path / f"icon_icon_equipment_{int(equip_id)}.png"
+
     def ex_equip_icon_path(self, equip_id: int) -> Path:
         return self.path / f"icon_icon_extra_equip_{int(equip_id)}.png"
 
@@ -79,6 +82,29 @@ class ImageManager:
             image.save(path)
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"保存角色图标失败 {path}: {exc}")
+        return image
+
+    async def get_equipment_icon(self, equip_id: int) -> Optional[Any]:
+        """获取普通装备图标（PIL Image）；命中缓存直接读取，失败返回 None。"""
+        equip_id = int(equip_id)
+        path = self.path / f"icon_icon_equipment_{equip_id}.png"
+        if path.exists():
+            try:
+                return self._open(path)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"读取装备图标缓存失败 {path}: {exc}")
+        try:
+            image = await self.assets.equipment_icon(equip_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"获取装备图标失败 equip={equip_id}: {exc}")
+            return None
+        if image is None:
+            return None
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            image.save(path)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"保存装备图标失败 {path}: {exc}")
         return image
 
     async def get_ex_equip_icon(self, equip_id: int) -> Optional[Any]:

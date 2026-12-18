@@ -13,9 +13,11 @@ from pcr_data import DataSettings, ImageManager
 class FakeAssets:
     def __init__(self):
         self.unit_calls = []
+        self.equipment_calls = []
         self.ex_calls = []
         self.image_calls = []
         self.unit_result = None
+        self.equipment_result = None
         self.ex_result = None
         self.image_result = None
         self.error = None
@@ -25,6 +27,12 @@ class FakeAssets:
         if self.error:
             raise self.error
         return self.unit_result
+
+    async def equipment_icon(self, equip_id):
+        self.equipment_calls.append(equip_id)
+        if self.error:
+            raise self.error
+        return self.equipment_result
 
     async def ex_equip_icon(self, equip_id):
         self.ex_calls.append(equip_id)
@@ -76,6 +84,16 @@ class ImageManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assets.error = RuntimeError("boom")
         self.assertIsNone(await self.manager.get_unit_icon(100101, 3))
         self.assertFalse(self.manager.unit_icon_path(100101, 3).exists())
+
+    async def test_equipment_icon_and_cache(self):
+        self.assets.equipment_result = Image.new("RGB", (8, 8), (0, 0, 0))
+        image = await self.manager.get_equipment_icon(140000)
+        self.assertIsNotNone(image)
+        self.assertEqual(self.assets.equipment_calls, [140000])
+        self.assertTrue(self.manager.equipment_icon_path(140000).is_file())
+        # 第二次命中缓存
+        await self.manager.get_equipment_icon(140000)
+        self.assertEqual(self.assets.equipment_calls, [140000])
 
     async def test_ex_equip_icon_and_generic_image(self):
         self.assets.ex_result = Image.new("RGB", (8, 8), (0, 0, 0))

@@ -11,8 +11,9 @@ import json
 import os
 import re
 import sqlite3
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Pattern, Tuple
+from typing import Any, Dict, List, Optional, Pattern, Tuple
 
 from loguru import logger
 
@@ -27,8 +28,51 @@ HASHED_NAME = re.compile(r"(?:v1_)?[0-9a-f]{64}")
 
 UNLOCK_UNIT_TABLE = "unlock_unit_condition"
 UNLOCK_UNIT_COLUMN = "unit_id"
+EQUIPMENT_TABLE = "equipment_data"
+EQUIPMENT_COLUMN = "equipment_id"
 EX_EQUIP_TABLE = "ex_equipment_data"
 EX_EQUIP_COLUMN = "ex_equipment_id"
+EX_EQUIP_CATEGORY_TABLE = "ex_equipment_category"
+
+
+@dataclass
+class ExEquipmentInfo:
+    """一条 Ex 装备记录（含类别名称与基础/满强化属性）。"""
+
+    ex_equipment_id: int
+    name: str
+    rarity: int
+    category: int
+    category_name: str = ""
+    category_base: str = ""
+    category_outline: str = ""
+    description: str = ""
+    talent_id: int = 0
+    restriction_id: int = 0
+    is_force_protected: bool = False
+    clan_battle_equip_flag: bool = False
+    max_rank_flag: bool = False
+    default_stats: Dict[str, int] = field(default_factory=dict)
+    max_stats: Dict[str, int] = field(default_factory=dict)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "ex_equipment_id": self.ex_equipment_id,
+            "name": self.name,
+            "rarity": self.rarity,
+            "category": self.category,
+            "category_name": self.category_name,
+            "category_base": self.category_base,
+            "category_outline": self.category_outline,
+            "description": self.description,
+            "talent_id": self.talent_id,
+            "restriction_id": self.restriction_id,
+            "is_force_protected": self.is_force_protected,
+            "clan_battle_equip_flag": self.clan_battle_equip_flag,
+            "max_rank_flag": self.max_rank_flag,
+            "default_stats": dict(self.default_stats),
+            "max_stats": dict(self.max_stats),
+        }
 
 
 def parse_database_version(path: str | os.PathLike[str]) -> Optional[int]:
@@ -203,8 +247,104 @@ def read_unlock_unit_ids(db_path: str | os.PathLike[str]) -> List[int]:
     return read_ids(db_path, UNLOCK_UNIT_TABLE, UNLOCK_UNIT_COLUMN)
 
 
+def read_equipment_ids(db_path: str | os.PathLike[str]) -> List[int]:
+    """读取所有普通装备 ID（``equipment_data.equipment_id``）。"""
+    return read_ids(db_path, EQUIPMENT_TABLE, EQUIPMENT_COLUMN)
+
+
 def read_ex_equipment_ids(db_path: str | os.PathLike[str]) -> List[int]:
     return read_ids(db_path, EX_EQUIP_TABLE, EX_EQUIP_COLUMN)
+
+
+def _row_to_ex_equipment(row: sqlite3.Row) -> ExEquipmentInfo:
+    keys = set(row.keys())
+    default_stats: Dict[str, int] = {}
+    max_stats: Dict[str, int] = {}
+    for key in keys:
+        value = row[key]
+        if value is None:
+            continue
+        if key.startswith("default_"):
+            default_stats[key[len("default_"):]] = int(value)
+        elif key.startswith("max_") and key != "max_rank_flag":
+            max_stats[key[len("max_"):]] = int(value)
+
+    def get(key: str, fallback: Any = None) -> Any:
+        return row[key] if key in keys else fallback
+
+    return ExEquipmentInfo(
+        ex_equipment_id=int(row["ex_equipment_id"]),
+        name=str(get("name", "") or ""),
+        rarity=int(get("rarity", 0) or 0),
+        category=int(get("category", 0) or 0),
+        category_name=str(get("category_name", "") or ""),
+        category_base=str(get("category_base", "") or ""),
+        category_outline=str(get("category_outline", "") or ""),
+        description=str(get("description", "") or ""),
+        talent_id=int(get("talent_id", 0) or 0),
+        restriction_id=int(get("restriction_id", 0) or 0),
+        is_force_protected=bool(get("is_force_protected", 0)),
+        clan_battle_equip_flag=bool(get("clan_battle_equip_flag", 0)),
+        max_rank_flag=bool(get("max_rank_flag", 0)),
+        default_stats=default_stats,
+        max_stats=max_stats,
+    )
+
+
+def read_ex_equipment(
+    db_path: str | os.PathLike[str],
+    *,
+    equip_id: Optional[int] = None,
+    rarity: Optional[int] = None,
+    category: Optional[int] = None,
+) -> List[ExEquipmentInfo]:
+    """读取 Ex 装备完整信息，可按 ID / 稀有度 / 类别过滤。
+
+    彩装（EX★5）对应 ``rarity=5``；类别名称来自 ``ex_equipment_category``。
+    """
+    path = Path(db_path)
+    if not path.is_file():
+        raise DatabaseError(f"数据库不存在：{path}")
+    connection = sqlite3.connect(str(path))
+    connection.row_factory = sqlite3.Row
+    try:
+        has_category = (
+            connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                (EX_EQUIP_CATEGORY_TABLE,),
+            ).fetchone()
+            is not None
+        )
+        if has_category:
+            sql = (
+                "SELECT e.*, c.category_name AS category_name, "
+                "c.category_base AS category_base, c.outline AS category_outline "
+                "FROM ex_equipment_data e "
+                "LEFT JOIN ex_equipment_category c ON e.category = c.category "
+                "WHERE 1=1"
+            )
+        else:
+            sql = "SELECT e.* FROM ex_equipment_data e WHERE 1=1"
+        params: List[Any] = []
+        if equip_id is not None:
+            sql += " AND e.ex_equipment_id = ?"
+            params.append(int(equip_id))
+        if rarity is not None:
+            sql += " AND e.rarity = ?"
+            params.append(int(rarity))
+        if category is not None:
+            sql += " AND e.category = ?"
+            params.append(int(category))
+        sql += " ORDER BY e.ex_equipment_id"
+        rows = connection.execute(sql, params).fetchall()
+    except sqlite3.Error as exc:
+        raise DatabaseError(
+            f"查询 Ex 装备信息失败：{exc}；"
+            "如果这是官方数据库，请确认已经用 rainbow.json 还原表名"
+        ) from exc
+    finally:
+        connection.close()
+    return [_row_to_ex_equipment(row) for row in rows]
 
 
 class DatabaseManager:

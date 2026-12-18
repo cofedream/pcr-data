@@ -86,7 +86,8 @@ pcr_data/
 │   └── 202612111840.compact.msgpack  # 资源清单缓存（兼容旧 .json）
 ├── image/
 │   ├── unit_icon_unit_100131.png     # 角色图标
-│   ├── icon_icon_extra_equip_4101101.png
+│   ├── icon_icon_equipment_140000.png        # 普通装备图标
+│   ├── icon_icon_extra_equip_4101101.png     # Ex 装备图标
 │   └── {prefix}_{image_name}
 └── unit_recognizer.pkl           # 角色识别模板
 ```
@@ -113,7 +114,10 @@ python -m pcr_data db --update           # 检查线上最新版本并更新数�
 python -m pcr_data db --version 202612111840
 python -m pcr_data manifest              # 加载并缓存当前资源清单
 python -m pcr_data unit-icon 100101 --star 3
-python -m pcr_data ex-equip-icon 4101101
+python -m pcr_data equipment-icon 140000     # 普通装备图标
+python -m pcr_data ex-equip-icon 4101101     # Ex 装备图标
+python -m pcr_data ex-equip-info 4109501 4204501 4304514   # 查看 Ex 装备/彩装信息
+python -m pcr_data ex-equip-list --rarity 5                # 列出全部彩装（EX★5）
 python -m pcr_data recognizer --force    # 重新生成全部角色识别模板
 
 python -m pcr_data --data-dir /var/lib/pcr-data download
@@ -132,14 +136,17 @@ db_path = await service.ensure_database()
 db_path = await service.ensure_database(force_update=True)   # 检查线上新版本
 unit_ids = await service.get_unit_ids()                      # unlock_unit_condition.unit_id
 ex_ids = await service.get_ex_equipment_ids()                # ex_equipment_data.ex_equipment_id
+ex_info = await service.get_ex_equipment_info(4109501)       # 单件 Ex 装备完整信息
+rainbow = await service.list_ex_equipment(rarity=5)          # 彩装（EX★5）列表
 
 # 资源清单与任意资源
 version = await service.ensure_manifest()
 raw = await service.get_asset("a/unit_icon_unit_100131.unity3d")
 
 # 图片资源（PIL.Image；命中缓存不再下载；单张失败返回 None）
-icon = await service.get_unit_icon(100101, 3)                # 支持传入完整角色 ID 或角色编号
-ex_icon = await service.get_ex_equip_icon(4101101)
+icon = await service.get_unit_icon(100101, 3)                # 角色图标（支持完整角色 ID 或角色编号）
+equip_icon = await service.get_equipment_icon(140000)        # 普通装备图标
+ex_icon = await service.get_ex_equip_icon(4101101)           # Ex 装备图标（含彩装 EX★5）
 image = await service.get_image("banner", "foo.png")         # 通用：image/banner_foo.png
 
 # 识别模板
@@ -155,6 +162,20 @@ print(service.status_text())
 ```
 
 `download_all()` 的统计对象 `DownloadSummary` 包含 `db_version`、角色图标成功/失败数、Ex 装备图标成功/失败数、识别模板数量；单张图片失败只会计数并记录日志，不会中断整个流程（与 autopcr 行为一致）。
+
+### 三类主要图片资源 API
+
+| 资源 | 获取方法 | 缓存文件 | 对应资源包 |
+| --- | --- | --- | --- |
+| 角色 ICON | `service.get_unit_icon(unit_id, star=3)` | `image/unit_icon_unit_{编号}.png` | `a/unit_icon_unit_{编号}.unity3d` |
+| 普通装备图片 | `service.get_equipment_icon(equipment_id)` | `image/icon_icon_equipment_{id}.png` | `a/icon_icon_equipment_{id}.unity3d` |
+| EX 装备图片（含彩装） | `service.get_ex_equip_icon(equip_id)` | `image/icon_icon_extra_equip_{id}.png` | `a/icon_icon_extra_equip_{id}.unity3d` |
+| 通用图片 | `service.get_image(prefix, image_name)` | `image/{prefix}_{image_name}` | `a/{prefix}_{去扩展名}.unity3d` |
+
+- 返回值都是 `PIL.Image`；命中本地缓存直接读取，不存在时下载 `.unity3d` 并用 UnityPy 提取 `Texture2D` 后落盘；
+- 单张获取失败返回 `None` 并记录警告日志，不抛异常；
+- 角色图标支持 1 / 3 / 6 星，传入完整角色 ID（如 `100101`）或角色编号（如 `1001`）都可以；
+- 普通装备 ID 和 Ex 装备 ID 可分别用 `service.get_equipment_ids()`、`service.get_ex_equipment_ids()` 获取。
 
 ### 单项管理器
 
@@ -176,11 +197,11 @@ images = ImageManager(settings, assets)
 recognizer = UnitRecognizer(settings.recognizer_path)
 ```
 
-- `AssetClient`：`latest_manifest_version()`、`init(ver)`、`download(url)`、`unit_icon(unit_number)`、`ex_equip_icon(equip_id)`、`get_image(prefix, name)`、`extract_database()`；
+- `AssetClient`：`latest_manifest_version()`、`init(ver)`、`download(url)`、`unit_icon(unit_number)`、`equipment_icon(equip_id)`、`ex_equip_icon(equip_id)`、`get_image(prefix, name)`、`extract_database()`；
 - `DatabaseManager`：`ensure(version=None, force_update=False)`；
-- `ImageManager`：`get_unit_icon(unit_id, star=3)`、`get_ex_equip_icon(equip_id)`、`get_image(prefix, image_name)`、`normalize_unit_icon(...)`；
+- `ImageManager`：`get_unit_icon(unit_id, star=3)`、`get_equipment_icon(equip_id)`、`get_ex_equip_icon(equip_id)`、`get_image(prefix, image_name)`、`normalize_unit_icon(...)`；
 - `UnitRecognizer`：`update(unit_ids, icon_getter, force=False)`、`templates`、`process_image(image)`；
-- 模块函数：`read_unlock_unit_ids`、`read_ex_equipment_ids`、`read_ids`、`unhash_database`、`list_cached_databases` 等。
+- 模块函数：`read_unlock_unit_ids`、`read_equipment_ids`、`read_ex_equipment_ids`、`read_ex_equipment`、`read_ids`、`unhash_database`、`list_cached_databases` 等。
 
 ### 多插件共享（进程级单例）
 
@@ -216,7 +237,7 @@ icon = await service.get_unit_icon(100101, 3)
 | `db_start()` | `service.ensure_database()` |
 | `datamgr.try_update_database()` + `dbmgr.update_db()` | `DatabaseManager.ensure()` + `unhash_database()` |
 | `assetmgr.download()` / `init()` / `latest manifest` | `AssetClient.download()` / `ensure_loaded()` / `latest_manifest_version()` |
-| `imagemgr.unit_icon()` / `ex_equip_icon()` / `get_image()` | `ImageManager.get_unit_icon()` / `get_ex_equip_icon()` / `get_image()` |
+| `imagemgr.unit_icon()` / `ex_equip_icon()` / `get_image()` | `ImageManager.get_unit_icon()` / `get_ex_equip_icon()` / `get_image()`（另新增普通装备 `get_equipment_icon()`） |
 | `unit_recognizer.update_dic()` | `UnitRecognizer.update()` / `service.update_unit_recognizer()` |
 | `_download_data.py` 主流程 | `service.download_all()` / `python -m pcr_data download` |
 

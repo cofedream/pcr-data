@@ -22,12 +22,36 @@ def create_db(path: Path, unit_ids, equip_ids):
             [(unit_id,) for unit_id in unit_ids],
         )
         conn.execute(
-            "CREATE TABLE ex_equipment_data (ex_equipment_id INTEGER PRIMARY KEY)"
+            "CREATE TABLE equipment_data (equipment_id INTEGER PRIMARY KEY)"
         )
         conn.executemany(
-            "INSERT INTO ex_equipment_data(ex_equipment_id) VALUES (?)",
-            [(equip_id,) for equip_id in equip_ids],
+            "INSERT INTO equipment_data(equipment_id) VALUES (?)",
+            [(140000,), (140001,)],
         )
+        conn.execute(
+            "CREATE TABLE ex_equipment_data ("
+            "ex_equipment_id INTEGER PRIMARY KEY, name TEXT, rarity INTEGER, "
+            "category INTEGER, description TEXT, talent_id INTEGER, "
+            "restriction_id INTEGER, is_force_protected INTEGER, "
+            "clan_battle_equip_flag INTEGER, default_atk INTEGER, max_atk INTEGER)"
+        )
+        conn.execute(
+            "CREATE TABLE ex_equipment_category ("
+            "category INTEGER PRIMARY KEY, category_name TEXT, "
+            "category_base TEXT, outline TEXT)"
+        )
+        conn.execute(
+            "INSERT INTO ex_equipment_category VALUES (101, '单手剑', 'red', '#D23232')"
+        )
+        for equip_id in equip_ids:
+            rarity = 5 if equip_id == 4101201 else 1
+            conn.execute(
+                "INSERT INTO ex_equipment_data(ex_equipment_id, name, rarity, category, "
+                "description, talent_id, restriction_id, is_force_protected, "
+                "clan_battle_equip_flag, default_atk, max_atk) "
+                "VALUES (?, ?, ?, 101, 'desc', 0, 0, 0, 0, 10, 100)",
+                (equip_id, f"装备{equip_id}", rarity),
+            )
         conn.commit()
     finally:
         conn.close()
@@ -38,6 +62,7 @@ class FakeAssets:
         self.ver = None
         self.loaded = []
         self.unit_calls = []
+        self.equipment_calls = []
         self.ex_calls = []
         self.image_calls = []
         self.unit_fail_ids = set()
@@ -57,6 +82,10 @@ class FakeAssets:
         if unit_id in self.unit_fail_ids:
             raise RuntimeError("network")
         return Image.new("RGB", (128, 128), (unit_id % 255, 1, 2))
+
+    async def equipment_icon(self, equip_id):
+        self.equipment_calls.append(equip_id)
+        return Image.new("RGB", (64, 64), (equip_id % 255, 4, 5))
 
     async def ex_equip_icon(self, equip_id):
         self.ex_calls.append(equip_id)
@@ -122,7 +151,15 @@ class DataServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_resource_getters(self):
         self.assertEqual(await self.service.get_unit_ids(), [100101, 100201])
+        self.assertEqual(await self.service.get_equipment_ids(), [140000, 140001])
         self.assertEqual(await self.service.get_ex_equipment_ids(), [4101101, 4101201])
+
+        equip_image = await self.service.get_equipment_icon(140000)
+        self.assertIsNotNone(equip_image)
+        self.assertEqual(self.assets.equipment_calls, [140000])
+        # 第二次命中缓存，不再请求资源
+        await self.service.get_equipment_icon(140000)
+        self.assertEqual(self.assets.equipment_calls, [140000])
 
         image = await self.service.get_ex_equip_icon(4101101)
         self.assertIsNotNone(image)
@@ -136,6 +173,21 @@ class DataServiceTests(unittest.IsolatedAsyncioTestCase):
             b"asset:a/foo.unity3d",
         )
         self.assertEqual(await self.service.ensure_manifest(), 202601010000)
+
+    async def test_ex_equipment_info_and_list(self):
+        info = await self.service.get_ex_equipment_info(4101201)
+        self.assertIsNotNone(info)
+        self.assertEqual(info.name, "装备4101201")
+        self.assertEqual(info.rarity, 5)
+        self.assertEqual(info.category_name, "单手剑")
+        self.assertEqual(info.default_stats["atk"], 10)
+        self.assertEqual(info.max_stats["atk"], 100)
+        self.assertIsNone(await self.service.get_ex_equipment_info(999))
+
+        rainbow = await self.service.list_ex_equipment(rarity=5)
+        self.assertEqual([item.ex_equipment_id for item in rainbow], [4101201])
+        everything = await self.service.list_ex_equipment(category=101)
+        self.assertEqual(len(everything), 2)
 
     async def test_status_and_status_text(self):
         status = self.service.status()
