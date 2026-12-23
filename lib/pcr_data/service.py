@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -35,6 +36,16 @@ from .database import (
     read_unlock_unit_ids,
 )
 from .images import ImageManager
+from .labyrinth import (
+    LabyrinthDifficulty,
+    LabyrinthEnterReward,
+    LabyrinthGuild,
+    LabyrinthRelic,
+    LabyrinthUnit,
+    read_labyrinth_difficulties,
+    read_labyrinth_guild_units,
+    read_labyrinth_guilds,
+)
 from .migrate import MigrationSummary, migrate_autopcr_cache
 from .recognizer import UnitRecognizer
 from .settings import DataSettings
@@ -200,6 +211,35 @@ class DataService:
         """列出 Ex 装备信息；彩装（EX★5）传 ``rarity=5``。"""
         db_path = await self.ensure_database()
         return read_ex_equipment(db_path, rarity=rarity, category=category)
+
+    # ------------------------------------------------------------ 黎明界迷宫
+
+    async def get_labyrinth_difficulties(self) -> List[LabyrinthDifficulty]:
+        """读取黎明界迷宫的已开放难度（当前数据版本定义的全部难度）。"""
+        db_path = await self.ensure_database()
+        return read_labyrinth_difficulties(db_path)
+
+    async def get_labyrinth_guilds(self) -> List[LabyrinthGuild]:
+        """读取已开放可选公会（含开局遗物、入场奖励与剔除赠送角色后的可选人数）。"""
+        db_path = await self.ensure_database()
+        return read_labyrinth_guilds(db_path)
+
+    async def get_labyrinth_guild_units(
+        self,
+        guild_id: int,
+        *,
+        as_of: Optional[datetime] = None,
+        exclude_granted: bool = True,
+    ) -> List[LabyrinthUnit]:
+        """按公会查询黎明界迷宫的可选角色。
+
+        默认剔除开局遗物赠送且不可再选择的角色；``as_of`` 用于按时间过滤
+        ``start_time``；``exclude_granted=False`` 返回未剔除的原始公会成员。
+        """
+        db_path = await self.ensure_database()
+        return read_labyrinth_guild_units(
+            db_path, guild_id, as_of=as_of, exclude_granted=exclude_granted
+        )
 
     # ------------------------------------------------------------ 图片资源
 

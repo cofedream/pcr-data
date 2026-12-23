@@ -32,6 +32,16 @@ from .database import (
 )
 from .errors import AssetError, DataError, DatabaseError
 from .images import ImageManager
+from .labyrinth import (
+    LabyrinthDifficulty,
+    LabyrinthEnterReward,
+    LabyrinthGuild,
+    LabyrinthRelic,
+    LabyrinthUnit,
+    read_labyrinth_difficulties,
+    read_labyrinth_guild_units,
+    read_labyrinth_guilds,
+)
 from .migrate import MigrationSummary, migrate_autopcr_cache
 from .recognizer import UnitCell, UnitRecognizer
 from .runtime import (
@@ -61,6 +71,11 @@ __all__ = [
     "DownloadSummary",
     "ExEquipmentInfo",
     "ImageManager",
+    "LabyrinthDifficulty",
+    "LabyrinthEnterReward",
+    "LabyrinthGuild",
+    "LabyrinthRelic",
+    "LabyrinthUnit",
     "MigrationSummary",
     "UnitCell",
     "UnitRecognizer",
@@ -77,6 +92,9 @@ __all__ = [
     "read_ex_equipment",
     "read_ex_equipment_ids",
     "read_ids",
+    "read_labyrinth_difficulties",
+    "read_labyrinth_guild_units",
+    "read_labyrinth_guilds",
     "read_unlock_unit_ids",
     "unhash_database",
 ]

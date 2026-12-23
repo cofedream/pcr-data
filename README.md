@@ -127,6 +127,11 @@ python -m pcr_data ex-equip-icon 4101101     # Ex 装备图标
 python -m pcr_data ex-equip-info 4109501 4204501 4304514   # 查看 Ex 装备/彩装信息
 python -m pcr_data ex-equip-list --rarity 5                # 列出全部彩装（EX★5）
 python -m pcr_data recognizer --force    # 重新生成全部角色识别模板
+python -m pcr_data labyrinth-difficulties          # 黎明界已开放难度
+python -m pcr_data labyrinth-guilds                # 黎明界可选公会
+python -m pcr_data labyrinth-guild-units 1         # 公会 1 的可选角色（默认剔除开局赠送角色）
+python -m pcr_data labyrinth-guild-units 1 --include-granted   # 含开局赠送、不可选的角色
+python -m pcr_data labyrinth-guild-units 1 --as-of "2026/01/01 12:00:00"
 
 python -m pcr_data --data-dir /var/lib/pcr-data download
 ```
@@ -134,6 +139,8 @@ python -m pcr_data --data-dir /var/lib/pcr-data download
 ## 库 API
 
 ```python
+from datetime import datetime
+
 from pcr_data import DataSettings, configure_service
 
 service = configure_service(DataSettings.load("/var/lib/pcr-data"))
@@ -165,9 +172,35 @@ count = await service.update_unit_recognizer(force=True)     # 全部重建
 summary = await service.download_all()
 print(summary.text())
 
-# 状态
+# 基础信息
 print(service.status_text())
+
+# 黎明界迷宫：已开放难度 / 可选公会（含开局遗物）/ 按公会查询可选角色
+difficulties = await service.get_labyrinth_difficulties()   # List[LabyrinthDifficulty]
+guilds = await service.get_labyrinth_guilds()               # List[LabyrinthGuild]
+for guild in guilds:
+    print(guild.guild_name, guild.unit_count, [r.name for r in guild.start_relics])
+units = await service.get_labyrinth_guild_units(1)          # List[LabyrinthUnit]（已剔除赠送角色）
+units = await service.get_labyrinth_guild_units(
+    1, as_of=datetime(2026, 1, 1, 12, 0, 0)
+)                                                           # 按时间点过滤 start_time
+units = await service.get_labyrinth_guild_units(1, exclude_granted=False)  # 原始公会成员
 ```
+
+### 黎明界迷宫 API
+
+数据全部来自已还原表名的官方 masterdata，不联网、只查本地数据库；「已开放」指当前数据版本内已定义的全量内容，账号级解锁进度不在 masterdata 中。
+
+| 方法 / 数据类 | 对应表 | 说明 |
+| --- | --- | --- |
+| `get_labyrinth_difficulties() -> List[LabyrinthDifficulty]` | `labyrinth_difficulty_data` | 可用难度（当前版本 1~5，按 difficulty 升序），含 `map_group_id`、`score_rate` 与扫荡奖励 |
+| `get_labyrinth_guilds() -> List[LabyrinthGuild]` | `labyrinth_enter_guild` + `enter_reward` + `relic` + `guild` + `labyrinth_npc_unit_data` | 可选起始公会（当前 10 个）；含 `start_relics`（叠加遗物 `add_relic` 与入场奖励遗物 `enter_relic`，带名称/效果/描述）、`enter_rewards`（选择印记/遗物/货币）、`granted_unit_ids`（遗物赠送不可选角色）；`unit_count` 为剔除赠送角色后的可选人数 |
+| `get_labyrinth_guild_units(guild_id, *, as_of=None, exclude_granted=True) -> List[LabyrinthUnit]` | `guild.member1..30` ∩ `labyrinth_npc_unit_data` | 指定公会的可选角色（含 `unit_id`、`unit_name`、`enhance_id`、`start_time`）；默认 `exclude_granted=True` 剔除开局遗物自动赠送的角色（如拉比林斯赠送的菈比莉斯塔 106801），传 `False` 可取原始公会成员；`as_of` 默认当前时间，按 `start_time` 过滤已生效角色；未知公会抛 `DatabaseError` |
+
+- 迷宫 `guild_id` 是独立编号（1~10），与 `guild` 表的 `guild_id` 不一致；实现里通过 `guild.guild_master = labyrinth_enter_guild.guild_master_id // 100` 定位公会成员列。
+- 开局遗物：`labyrinth_enter_guild.add_relic_id`（50001~50010）+ `labyrinth_enter_reward` 的 `reward_type=26`（40001~40010），均指向 `labyrinth_relic` 的 ★3 公会专属遗物；`LabyrinthRelic` 包含名称、描述、效果文案、`relic_mark_id` 等字段。
+- 赠送角色判定：读取开局遗物 `labyrinth_relic_effect.effect_type=2` 的效果，映射 `labyrinth_summon_unit` 特殊编号（如 40005 → 31040005 菈比莉斯塔印记）解析角色名，再从公会可选角色中剔除同名角色。
+- 底层同步读取函数：`read_labyrinth_difficulties`、`read_labyrinth_guilds`、`read_labyrinth_guild_units`，均已从 `pcr_data` 导出。
 
 `download_all()` 的统计对象 `DownloadSummary` 包含 `db_version`、角色图标成功/失败数、Ex 装备图标成功/失败数、识别模板数量；单张图片失败只会计数并记录日志，不会中断整个流程（与 autopcr 行为一致）。
 
@@ -209,7 +242,7 @@ recognizer = UnitRecognizer(settings.recognizer_path)
 - `DatabaseManager`：`ensure(version=None, force_update=False)`；
 - `ImageManager`：`get_unit_icon(unit_id, star=3)`、`get_equipment_icon(equip_id)`、`get_ex_equip_icon(equip_id)`、`get_image(prefix, image_name)`、`normalize_unit_icon(...)`；
 - `UnitRecognizer`：`update(unit_ids, icon_getter, force=False)`、`templates`、`process_image(image)`；
-- 模块函数：`read_unlock_unit_ids`、`read_equipment_ids`、`read_ex_equipment_ids`、`read_ex_equipment`、`read_ids`、`unhash_database`、`list_cached_databases` 等。
+- 模块函数：`read_unlock_unit_ids`、`read_equipment_ids`、`read_ex_equipment_ids`、`read_ex_equipment`、`read_ids`、`unhash_database`、`list_cached_databases`、`read_labyrinth_difficulties`、`read_labyrinth_guilds`、`read_labyrinth_guild_units` 等。
 
 ### 多插件共享（进程级单例）
 

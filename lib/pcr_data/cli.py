@@ -70,6 +70,31 @@ def _build_parser() -> argparse.ArgumentParser:
     recognizer = sub.add_parser("recognizer", help="生成角色识别模板")
     recognizer.add_argument("--force", action="store_true", help="忽略已有模板重新生成")
 
+    labyrinth_difficulty = sub.add_parser(
+        "labyrinth-difficulties", help="列出黎明界迷宫已开放难度"
+    )
+    labyrinth_difficulty.set_defaults(command="labyrinth-difficulties")
+
+    labyrinth_guild = sub.add_parser(
+        "labyrinth-guilds", help="列出黎明界迷宫已开放可选公会"
+    )
+    labyrinth_guild.set_defaults(command="labyrinth-guilds")
+
+    labyrinth_units = sub.add_parser(
+        "labyrinth-guild-units", help="按公会查询黎明界迷宫可选角色"
+    )
+    labyrinth_units.add_argument("guild_id", type=int, help="迷宫公会编号（1-10）")
+    labyrinth_units.add_argument(
+        "--as-of",
+        default=None,
+        help="按指定时间过滤角色开放时间，格式 YYYY/MM/DD HH:MM:SS",
+    )
+    labyrinth_units.add_argument(
+        "--include-granted",
+        action="store_true",
+        help="包含开局遗物赠送且不可再选择的角色",
+    )
+
     return parser
 
 
@@ -162,6 +187,62 @@ async def _run(args: argparse.Namespace) -> int:
         if command == "recognizer":
             count = await service.update_unit_recognizer(force=args.force)
             print(f"识别模板已生成：{count} 个 -> {settings.recognizer_path}")
+            return 0
+        if command == "labyrinth-difficulties":
+            items = await service.get_labyrinth_difficulties()
+            for info in items:
+                print(
+                    f"难度{info.difficulty}  分数倍率 {info.score_rate}  "
+                    f"地图组 {info.map_group_id}  扫荡奖励：金币 {info.skip_reward_coin} / "
+                    f"碎片 {info.skip_reward_shard} / 代币 {info.skip_reward_token} / "
+                    f"宝箱 {info.skip_reward_treasure_box}"
+                )
+            print(f"共 {len(items)} 档难度")
+            return 0
+        if command == "labyrinth-guilds":
+            guilds = await service.get_labyrinth_guilds()
+            for guild in guilds:
+                print(
+                    f"{guild.guild_id:>2}  {guild.guild_name}  "
+                    f"会长：{guild.guild_master_name}({guild.guild_master_id})  "
+                    f"可选角色 {guild.unit_count} 个"
+                )
+                for relic in guild.start_relics:
+                    print(
+                        f"     开局遗物：{relic.name}({relic.relic_id}) ★{relic.rarity} "
+                        f"{relic.effect_description.replace(chr(92) + 'n', ' / ')}"
+                    )
+                if guild.granted_unit_ids:
+                    print(
+                        "     开局赠送角色（不可选）："
+                        + "、".join(str(uid) for uid in guild.granted_unit_ids)
+                    )
+                for reward in guild.enter_rewards:
+                    name = f" {reward.reward_name}" if reward.reward_name else ""
+                    print(
+                        f"     入场奖励：type={reward.reward_type} "
+                        f"{reward.reward_id}{name} ×{reward.reward_num}"
+                    )
+            print(f"共 {len(guilds)} 个可选公会")
+            return 0
+        if command == "labyrinth-guild-units":
+            as_of = None
+            if args.as_of:
+                from datetime import datetime
+
+                as_of = datetime.strptime(args.as_of, "%Y/%m/%d %H:%M:%S")
+            units = await service.get_labyrinth_guild_units(
+                args.guild_id,
+                as_of=as_of,
+                exclude_granted=not args.include_granted,
+            )
+            for unit in units:
+                print(
+                    f"{unit.unit_id}  {unit.unit_name}  "
+                    f"enhance_id={unit.enhance_id}  start_time={unit.start_time}"
+                )
+            suffix = "（含开局赠送角色）" if args.include_granted else ""
+            print(f"公会 {args.guild_id} 可选角色共 {len(units)} 个{suffix}")
             return 0
         return 1
     finally:

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- 新增黎明界迷宫查询 API：`read_labyrinth_difficulties` / `read_labyrinth_guilds` / `read_labyrinth_guild_units` 与数据类 `LabyrinthDifficulty` / `LabyrinthGuild` / `LabyrinthUnit`，并挂在 `DataService` 上：`get_labyrinth_difficulties()`、`get_labyrinth_guilds()`、`get_labyrinth_guild_units(guild_id, as_of=..., exclude_granted=...)`。
+- `LabyrinthGuild` 新增开局遗物与入场奖励：`LabyrinthRelic`（`add_relic` / `enter_relic` / `start_relics`）、`LabyrinthEnterReward`（`enter_rewards`）、`granted_unit_ids`；`unit_count` 改为剔除开局赠送角色后的可选人数。
+- 按公会查询可选角色默认剔除开局遗物赠送且不可再选择的角色（拉比林斯 → 菈比莉斯塔 106801），可传 `exclude_granted=False` 取原始成员。
+- CLI 新增 `labyrinth-difficulties`、`labyrinth-guilds`、`labyrinth-guild-units <guild_id> [--as-of ...] [--include-granted]`。
+
 ## 0.2.0
 
 - 新增 `migrate` 命令 / `migrate_autopcr_cache()` / `service.migrate_from_autopcr()`：复用 autopcr 的 `db/`、`manifest/`、`image/` 与 `unit_recognizer.pkl` 缓存，自动转换识别模板类路径并合并，目标已有文件不覆盖。
