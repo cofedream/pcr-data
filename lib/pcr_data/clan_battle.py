@@ -194,7 +194,11 @@ def read_clan_battle_maps(
 
 
 def _resolve_clan_battle_boss(
-    connection: sqlite3.Connection, map_id: int, slot: int
+    connection: sqlite3.Connection,
+    map_id: int,
+    slot: int,
+    *,
+    validate_name: bool = True,
 ) -> ClanBattleBoss:
     if (
         isinstance(slot, bool)
@@ -282,7 +286,7 @@ def _resolve_clan_battle_boss(
             f"（enemy_id={enemy_id}）"
         )
     unit_name = str(unit_rows[0]["unit_name"] or "")
-    if not enemy_name or enemy_name != unit_name:
+    if validate_name and (not enemy_name or enemy_name != unit_name):
         raise DatabaseError(
             f"Boss 名称不一致或为空：enemy_parameter.name={enemy_name!r}，"
             f"unit_enemy_data.name={unit_name!r}（enemy_id={enemy_id}）"
@@ -300,12 +304,22 @@ def _resolve_clan_battle_boss(
 
 
 def read_clan_battle_boss(
-    db_path: str | Path, map_id: int, slot: int
+    db_path: str | Path,
+    map_id: int,
+    slot: int,
+    *,
+    validate_name: bool = True,
 ) -> ClanBattleBoss:
-    """精确查询某周目某 slot（1..5）的 Boss；查无或不唯一时抛 DatabaseError。"""
+    """精确查询某周目某 slot（1..5）的 Boss；查无或不唯一时抛 DatabaseError。
+
+    ``validate_name=False`` 时跳过 ``enemy_parameter.name`` 与
+    ``unit_enemy_data.name`` 的一致性校验，名称仍取后者。
+    """
     connection = open_database(db_path)
     try:
-        return _resolve_clan_battle_boss(connection, int(map_id), slot)
+        return _resolve_clan_battle_boss(
+            connection, int(map_id), slot, validate_name=validate_name
+        )
     except sqlite3.Error as exc:
         raise query_error("查询公会战 Boss 失败", exc) from exc
     finally:
@@ -313,13 +327,21 @@ def read_clan_battle_boss(
 
 
 def read_clan_battle_bosses(
-    db_path: str | Path, map_id: int
+    db_path: str | Path,
+    map_id: int,
+    *,
+    validate_name: bool = True,
 ) -> List[ClanBattleBoss]:
     """读取某周目 5 个 slot 的 Boss（按 slot 升序），任一缺失即抛错。"""
     connection = open_database(db_path)
     try:
         return [
-            _resolve_clan_battle_boss(connection, int(map_id), slot)
+            _resolve_clan_battle_boss(
+                connection,
+                int(map_id),
+                slot,
+                validate_name=validate_name,
+            )
             for slot in range(1, BOSS_SLOT_COUNT + 1)
         ]
     except sqlite3.Error as exc:

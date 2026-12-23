@@ -250,14 +250,19 @@ def _parse_start_time(value: str) -> Optional[datetime]:
 
 def read_labyrinth_ex_quest_enemies(
     db_path: str | Path,
+    *,
+    regions: Optional[Sequence[int]] = None,
 ) -> List[LabyrinthExQuestEnemy]:
     """读取黎明界 EX 挑战关卡（``quest_type=2``）的敌人列表。
 
-    一行对应一个 ``(quest_id, enemy_id)`` 命中；只返回 ``region`` 在 1..5
-    范围内的记录。调用方需自行完成名称 NFKC/trim 归一化、按
-    ``(region, 敌人名)`` 归组，以及剔除同名多敌波次的规则。任一源表
-    缺失或为空时抛 :class:`DatabaseError`。
+    一行对应一个 ``(quest_id, enemy_id)`` 命中；默认返回全部区域，传
+    ``regions`` 时只保留指定区域。调用方需自行完成名称 NFKC/trim
+    归一化、按 ``(region, 敌人名)`` 归组，以及剔除同名多敌波次的规则。
+    任一源表缺失或为空时抛 :class:`DatabaseError`。
     """
+    allowed_regions = (
+        None if regions is None else {int(region) for region in regions}
+    )
     connection = _open(db_path)
     try:
         for table in (
@@ -304,7 +309,7 @@ def read_labyrinth_ex_quest_enemies(
     for row in rows:
         quest_id = int(row["quest_id"])
         region = quest_id // 100000 - 7700
-        if region < 1 or region > 5:
+        if allowed_regions is not None and region not in allowed_regions:
             continue
         enemy_id = int(row["enemy_id"])
         key = (quest_id, enemy_id)

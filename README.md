@@ -43,17 +43,17 @@ pcr-data/
 
 ### 按版本安装（推荐）
 
-发版以 Git tag 为准（版本号见 `pyproject.toml`，当前为 `0.3.0`）：
+发版以 Git tag 为准（版本号见 `pyproject.toml`，当前为 `0.4.0`）：
 
 ```bash
 # 在 HoshinoBot（或任何消费方）的 venv 里：
-pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.3.0"
+pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.4.0"
 ```
 
 - **始终 pin 到 tag，不要写 `@main`**：tag 不可变，`pip freeze` 可复现；`@main` 还会遇到「版本号没变，pip 认为已满足不去拉新提交」的问题。
 - 其他插件在自己的依赖里声明同一个 pin（例如 `requirements.txt`）+ 用到的版本范围；整个 bot 进程只装一份 `pcr-data`。
 - 未安装时，其他插件 `from pcr_data import ...` 会直接 `ModuleNotFoundError`，而不是悄悄落到某个仓库副本上。
-- 后续如果发布到 PyPI，可以改用 `pcr-data==0.3.0`，语义相同。
+- 后续如果发布到 PyPI，可以改用 `pcr-data==0.4.0`，语义相同。
 
 ### 本地开发 / 作为 Hoshino 插件部署
 
@@ -191,17 +191,17 @@ units = await service.get_labyrinth_guild_units(
 units = await service.get_labyrinth_guild_units(1, exclude_granted=False)  # 原始公会成员
 ```
 
-### Maa-PCR 主库数据 API
+### 主库数据 API
 
-面向 Maa-PCR 的只读数据接口：只返回官方 masterdata 字段与机械派生值，不包含期次/周目/Boss 选择、名称匹配、评分等业务逻辑。除更新检查外均不联网；底层同步函数为 `read_*` 或数据库校验/信息函数 `verify_database` / `read_database_info`（失败抛 `DatabaseError`），`DataService` 上为对应 `get_*` 异步方法（`get_database_info` 为同步方法）。
+主库只读数据接口：以 Maa-PCR 的主库读取需求作为设计参考和首批验证场景，面向任意需要国服 masterdata 的调用方。只返回官方 masterdata 字段与机械派生值，不包含期次/周目/Boss 选择、名称匹配、评分等业务逻辑；消费方特定的过滤与校验通过可选参数控制。除更新检查外均不联网；底层同步函数为 `read_*` 或数据库校验/信息函数 `verify_database` / `read_database_info`（失败抛 `DatabaseError`），`DataService` 上为对应 `get_*` 异步方法（`get_database_info` 为同步方法）。
 
 | 领域 | 模块函数 / 数据类 | DataService | 来源表 |
 | --- | --- | --- | --- |
 | 数据库校验 | `verify_database(path, *, min_size=1_000_000, max_size=512*1024*1024, version=None) -> DatabaseInfo`、`read_database_info(path, *, version=None) -> DatabaseInfo`、`DatabaseInfo`、`DatabaseUpdateInfo` | `get_database_info(version=None)`（同步、不联网）、`check_database_update(required=False)`、`ensure_database(..., verify=True)` | 本地 SQLite + 维护公告接口 |
-| 角色事实 | `read_unit_facts(db_path) -> List[UnitFact]`、`UnitFact` | `get_unit_facts()` | `unit_data` |
+| 角色事实 | `read_unit_facts(db_path, *, base_form_only=False) -> List[UnitFact]`、`UnitFact` | `get_unit_facts(base_form_only=False)` | `unit_data` |
 | 装备槽位 | `read_unit_equipment_slots(db_path, unit_id, promotion_level) -> List[bool]` | `get_unit_equipment_slots(unit_id, promotion_level)` | `unit_promotion` |
-| 黎明界 EX 敌人 | `read_labyrinth_ex_quest_enemies(db_path) -> List[LabyrinthExQuestEnemy]`、`LabyrinthExQuestEnemy` | `get_labyrinth_ex_quest_enemies()` | `labyrinth_quest_data` / `labyrinth_wave_group_data` / `labyrinth_enemy_parameter` |
-| 公会战期次/周目/Boss | `read_clan_battle_periods` / `read_clan_battle_maps` / `read_clan_battle_bosses` / `read_clan_battle_boss`、`ClanBattlePeriod` / `ClanBattleMap` / `ClanBattleBoss` | `get_clan_battle_periods` / `get_clan_battle_maps(clan_battle_id)` / `get_clan_battle_bosses(map_id)` / `get_clan_battle_boss(map_id, slot)` | `clan_battle_period` / `clan_battle_2_map_data` / `clan_battle_2_boss_data` / `wave_group_data` / `enemy_parameter` / `unit_enemy_data` |
+| 黎明界 EX 敌人 | `read_labyrinth_ex_quest_enemies(db_path, *, regions=None) -> List[LabyrinthExQuestEnemy]`、`LabyrinthExQuestEnemy` | `get_labyrinth_ex_quest_enemies(regions=None)` | `labyrinth_quest_data` / `labyrinth_wave_group_data` / `labyrinth_enemy_parameter` |
+| 公会战期次/周目/Boss | `read_clan_battle_periods` / `read_clan_battle_maps` / `read_clan_battle_bosses(map_id, *, validate_name=True)` / `read_clan_battle_boss(map_id, slot, *, validate_name=True)`、`ClanBattlePeriod` / `ClanBattleMap` / `ClanBattleBoss` | `get_clan_battle_periods` / `get_clan_battle_maps(clan_battle_id)` / `get_clan_battle_bosses(map_id, *, validate_name=True)` / `get_clan_battle_boss(map_id, slot, *, validate_name=True)` | `clan_battle_period` / `clan_battle_2_map_data` / `clan_battle_2_boss_data` / `wave_group_data` / `enemy_parameter` / `unit_enemy_data` |
 | Ex 装备补充 | `ExEquipmentInfo.sub_status_group_id`、`read_ex_equipment_enhance_levels(db_path, rarity) -> List[ExEquipmentEnhanceLevel]` | `get_ex_equipment_enhance_levels(rarity)`、`get_ex_equipment_info(...)` | `ex_equipment_sub_status_group` / `ex_equipment_enhance_data` |
 | 养成长表 | `read_experience_talent_levels` / `read_talent_skill_nodes` / `read_team_skill_nodes` / `read_unit_role_mastery_slots` / `read_unit_role_mastery_enhancements` | 对应 `get_*` 方法 | `experience_talent_level` / `talent_skill_node` / `team_skill_node` / `unit_role_mastery_id` / `unit_role_mastery_enhance_data` |
 
@@ -209,9 +209,9 @@ units = await service.get_labyrinth_guild_units(1, exclude_granted=False)  # 原
 
 - **数据库校验**：`verify_database` 依次检查文件存在与大小、`SQLite format 3\0` 文件头、只读连接 `PRAGMA quick_check == ok`、上述接口依赖的表和关键列齐全、版本号可确定为 12 位数字（来自文件名或显式 `version`）；任一失败抛 `DatabaseError`。`ensure_database(verify=True)` 下载时会校验资源 md5（`AssetClient.download`）、写临时文件并 `fsync`、还原表名、校验通过后原子改名为 `{version}.db`；本地缓存校验失败会保留原文件并重新下载，下载失败不会破坏已有缓存，旧版本文件保留。
 - **版本来源差异**：`latest_manifest_version()` / `check_database_update()` 默认读维护公告接口的 `manifest_ver`（客户端当前应拉取的清单版本）；传 `required=True`（或调用 `latest_required_manifest_version()`）读 `required_manifest_ver`（强制更新要求的最低版本，与 `wbero/autopcr-db-builder` 一致）。更新窗口期两者可能不同。
-- **角色事实**：`read_unit_facts` 仅返回 `unit_id % 100 == 1` 且 `100000 <= unit_id <= 99999999` 的基础形态行；`damage_type` 仅由 `atk_type` 1/2 派生为 `PHYSICAL`/`MAGIC`；`search_area_width` 仅数值类型且 0..5000 时有效；空名称保留，不合并同名 `character_id`。
-- **黎明界 EX**：`region = quest_id // 100000 - 7700`，接口只返回 `region` 在 1..5 的记录；EX 依赖的三张源表缺失或为空时抛 `DatabaseError`，表中有数据但没有匹配记录时返回空列表；一行对应一个 `(quest_id, enemy_id)` 命中，名称归一化/归组/多敌剔除由调用方完成。
-- **公会战 Boss**：`ClanBattleMap.phase` 由库中整数 1..5 转成 `"A".."E"`；`lap_num_to == -1` 转 `None`；`read_clan_battle_maps` 只返回 `lap_num_from > 0` 的周目。`read_clan_battle_boss` / `read_clan_battle_bosses` 查无、不唯一、非单 Boss 波次、`enemy_parameter.name` 与 `unit_enemy_data.name` 不一致或为空时均抛 `DatabaseError`（不返回 `None`）；`slot` 不在 1..5 抛 `ValueError`。
+- **角色事实**：`read_unit_facts` 默认返回 `unit_data` 中 `100000 <= unit_id <= 99999999` 的全部行；传 `base_form_only=True` 时只保留 `unit_id % 100 == 1` 的基础形态。`damage_type` 仅由 `atk_type` 1/2 派生为 `PHYSICAL`/`MAGIC`；`search_area_width` 仅数值类型且 0..5000 时有效；空名称保留，不合并同名 `character_id`。
+- **黎明界 EX**：`region = quest_id // 100000 - 7700`；默认返回全部区域，`regions` 可传入需要保留的区域集合。EX 依赖的三张源表缺失或为空时抛 `DatabaseError`，表中有数据但没有匹配记录时返回空列表；一行对应一个 `(quest_id, enemy_id)` 命中，名称归一化/归组/多敌剔除由调用方完成。
+- **公会战 Boss**：`ClanBattleMap.phase` 由库中整数 1..5 转成 `"A".."E"`；`lap_num_to == -1` 转 `None`；`read_clan_battle_maps` 只返回 `lap_num_from > 0` 的周目。`read_clan_battle_boss` / `read_clan_battle_bosses` 查无、不唯一、非单 Boss 波次或 `slot` 不在 1..5 时抛错；默认还会校验 `enemy_parameter.name` 与 `unit_enemy_data.name` 一致且非空，可传 `validate_name=False` 关闭该校验（名称仍取 `unit_enemy_data.name`）。
 - **Ex 装备与成长表**：`ExEquipmentInfo.sub_status_group_id` 来自 `ex_equipment_sub_status_group`，无记录为 `None`，该表缺失或同一装备多行时抛 `DatabaseError`；`unit_role_mastery_enhance_data` 的非关键列（`enhance_value_*` / `role_param_type_*`）缺失时按 0 返回；带 `_ids` 的字段为按列顺序组成的长度 5 tuple（`0` 表示无该级）。
 
 ### 黎明界迷宫 API
@@ -346,14 +346,14 @@ PCR_DATA_FUNCTIONAL=1 pytest -m functional -q
 
 1. 更新 `pyproject.toml` 的版本号（遵循 SemVer：破坏性改动升 minor、修复升 patch，0.x 阶段 minor 也可能不兼容），更新 `CHANGELOG.md`；
 2. `pytest -q` 与 `PCR_DATA_FUNCTIONAL=1 pytest -m functional -q` 通过；
-3. 提交并打 annotated tag：`git tag -a v0.3.0 -m "pcr-data 0.3.0"`；
+3. 提交并打 annotated tag：`git tag -a v0.4.0 -m "pcr-data 0.4.0"`；
 4. 推送 `main` 和 tag：`git push origin main --follow-tags`；
-5. 消费方按 tag 安装：`pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.3.0"`。
+5. 消费方按 tag 安装：`pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.4.0"`。
 
 其他项目依赖本仓库时，**用仓库地址 + 版本 tag，不要用相对路径或 `@main`**：
 
 ```text
-pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.3.0
+pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.4.0
 ```
 
 本地开发需要改 pcr-data 时，再在目标项目的 venv 里用 `pip install -e /path/to/pcr-data` 覆盖；不要把 `-e ../pcr-data` 写进提交的依赖文件。

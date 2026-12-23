@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pcr-data"
-version = "0.3.0"
+version = "0.4.0"
 description = "公主连结游戏数据与资源核心：数据库、资源清单、图标与角色识别模板"
 readme = "README.md"
 license = "AGPL-3.0-only"

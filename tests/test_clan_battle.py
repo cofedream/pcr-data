@@ -340,6 +340,14 @@ class ClanBattleReadTests(unittest.TestCase):
                 conn.close()
             with self.assertRaises(DatabaseError):
                 read_clan_battle_boss(path, 457, 2)
+            unchecked = read_clan_battle_boss(
+                path, 457, 2, validate_name=False
+            )
+            self.assertEqual(unchecked.name, "UnitEnemyName")
+            self.assertEqual(
+                len(read_clan_battle_bosses(path, 457, validate_name=False)),
+                5,
+            )
 
 
 class GrowthAndExTests(unittest.TestCase):

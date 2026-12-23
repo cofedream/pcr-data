@@ -20,7 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from loguru import logger
 
@@ -307,10 +307,12 @@ class DataService:
 
     # ------------------------------------------------------------ 角色基础数据
 
-    async def get_unit_facts(self) -> List[UnitFact]:
-        """读取角色基础形态的攻击类型、伤害类型与站位。"""
+    async def get_unit_facts(
+        self, *, base_form_only: bool = False
+    ) -> List[UnitFact]:
+        """读取角色攻击类型、伤害类型与站位；可按基础形态过滤。"""
         db_path = await self.ensure_database()
-        return read_unit_facts(db_path)
+        return read_unit_facts(db_path, base_form_only=base_form_only)
 
     async def get_unit_equipment_slots(
         self, unit_id: int, promotion_level: int
@@ -331,15 +333,21 @@ class DataService:
         db_path = await self.ensure_database()
         return read_clan_battle_maps(db_path, clan_battle_id)
 
-    async def get_clan_battle_bosses(self, map_id: int) -> List[ClanBattleBoss]:
+    async def get_clan_battle_bosses(
+        self, map_id: int, *, validate_name: bool = True
+    ) -> List[ClanBattleBoss]:
         db_path = await self.ensure_database()
-        return read_clan_battle_bosses(db_path, map_id)
+        return read_clan_battle_bosses(
+            db_path, map_id, validate_name=validate_name
+        )
 
     async def get_clan_battle_boss(
-        self, map_id: int, slot: int
+        self, map_id: int, slot: int, *, validate_name: bool = True
     ) -> ClanBattleBoss:
         db_path = await self.ensure_database()
-        return read_clan_battle_boss(db_path, map_id, slot)
+        return read_clan_battle_boss(
+            db_path, map_id, slot, validate_name=validate_name
+        )
 
     async def get_ex_equipment_enhance_levels(
         self, rarity: int
@@ -382,10 +390,12 @@ class DataService:
 
     async def get_labyrinth_ex_quest_enemies(
         self,
+        *,
+        regions: Optional[Sequence[int]] = None,
     ) -> List[LabyrinthExQuestEnemy]:
-        """读取黎明界 EX 挑战关卡的敌人（region 1..5）。"""
+        """读取黎明界 EX 挑战关卡的敌人；可传 ``regions`` 过滤区域。"""
         db_path = await self.ensure_database()
-        return read_labyrinth_ex_quest_enemies(db_path)
+        return read_labyrinth_ex_quest_enemies(db_path, regions=regions)
 
     async def get_labyrinth_guilds(self) -> List[LabyrinthGuild]:
         """读取已开放可选公会（含开局遗物、入场奖励与剔除赠送角色后的可选人数）。"""

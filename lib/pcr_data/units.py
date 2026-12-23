@@ -66,19 +66,25 @@ def _search_area_width(value: Any) -> Optional[Union[int, float]]:
     return None
 
 
-def read_unit_facts(db_path: str | Path) -> List[UnitFact]:
-    """读取角色基础形态（``unit_id % 100 == 1``）的官方事实字段。
+def read_unit_facts(
+    db_path: str | Path, *, base_form_only: bool = False
+) -> List[UnitFact]:
+    """读取 ``unit_data`` 的官方事实字段。
 
-    按 ``unit_id`` 升序返回；``unit_name`` 为空的行仍保留；同名
-    ``character_id`` 出现多行时不合并。
+    默认返回全部有效 ``unit_id`` 行；传 ``base_form_only=True`` 时只保留
+    基础形态（``unit_id % 100 == 1``）。按 ``unit_id`` 升序返回；
+    ``unit_name`` 为空的行仍保留；同名 ``character_id`` 出现多行时不合并。
     """
+    base_form_filter = (
+        "AND unit_id % 100 = 1 " if base_form_only else ""
+    )
     connection = open_database(db_path)
     try:
         rows = connection.execute(
             f"SELECT unit_id, unit_name, atk_type, search_area_width "
             f"FROM {UNIT_DATA_TABLE} "
-            f"WHERE unit_id % 100 = 1 "
-            f"AND unit_id BETWEEN 100000 AND 99999999 "
+            f"WHERE unit_id BETWEEN 100000 AND 99999999 "
+            f"{base_form_filter}"
             f"ORDER BY unit_id"
         ).fetchall()
     except sqlite3.Error as exc:

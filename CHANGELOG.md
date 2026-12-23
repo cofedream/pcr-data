@@ -1,8 +1,16 @@
 # Changelog
 
+## 0.4.0
+
+- 主库数据 API 通用化：Maa-PCR 的需求作为设计参考与验证场景，接口不再定位为其专用；消费方特定的过滤/校验改为显式参数：
+  - `read_unit_facts` / `get_unit_facts` 默认返回全部有效 `unit_data` 行，传 `base_form_only=True` 保留基础形态过滤；
+  - `read_labyrinth_ex_quest_enemies` / `get_labyrinth_ex_quest_enemies` 默认返回全部区域，传 `regions` 过滤；
+  - `read_clan_battle_boss` / `read_clan_battle_bosses` 及 `DataService` 对应方法新增 `validate_name`，可关闭名称一致性校验。
+  - 前两项默认行为相比 0.3.0 有变化，依赖旧默认过滤的调用方需显式传参。
+
 ## 0.3.0
 
-- 新增面向 Maa-PCR 的主库数据接口：数据库校验/信息（`verify_database`、`read_database_info`、`DatabaseInfo`、`DatabaseUpdateInfo`、`DataService.get_database_info` / `check_database_update`、`ensure_database(verify=True)`）、角色事实与装备槽位（`UnitFact`、`read_unit_facts`、`read_unit_equipment_slots`）、黎明界 EX 关卡敌人（`LabyrinthExQuestEnemy`、`read_labyrinth_ex_quest_enemies`）、公会战期次/周目/Boss（`clan_battle.py`）、Ex 装备补充与养成长表查询（`growth.py`）。
+- 新增参考 Maa-PCR 需求设计的主库数据接口：数据库校验/信息（`verify_database`、`read_database_info`、`DatabaseInfo`、`DatabaseUpdateInfo`、`DataService.get_database_info` / `check_database_update`、`ensure_database(verify=True)`）、角色事实与装备槽位（`UnitFact`、`read_unit_facts`、`read_unit_equipment_slots`）、黎明界 EX 关卡敌人（`LabyrinthExQuestEnemy`、`read_labyrinth_ex_quest_enemies`）、公会战期次/周目/Boss（`clan_battle.py`）、Ex 装备补充与养成长表查询（`growth.py`）。
 - `DatabaseManager.ensure` / `DataService.ensure_database` 新增 `verify` 参数：复用或落盘前校验数据库大小、文件头、`quick_check`、必需表列与 12 位版本号；`AssetClient.download` 增加 manifest md5 校验；损坏缓存保留至新文件校验通过后再原子替换。
 - `AssetClient.latest_manifest_version(required=True)` / `latest_required_manifest_version()` / `DataService.check_database_update(required=True)` 支持读取维护公告的 `required_manifest_ver`。
 - `ExEquipmentInfo` 新增 `sub_status_group_id` 字段（默认 `None`）。

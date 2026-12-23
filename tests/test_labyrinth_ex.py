@@ -26,7 +26,7 @@ def create_ex_db(path: Path):
                 (770120101, 770120101, 2),
                 (770120701, 770120701, 2),
                 (770320201, 770320201, 2),
-                (779920101, 779920101, 2),
+                (770620101, 770620101, 2),
                 (770120102, 770120101, 1),
             ],
         )
@@ -41,7 +41,7 @@ def create_ex_db(path: Path):
                 (770120101, 7101, 0, 0, 0, 0),
                 (770120701, 7201, 7202, 0, 0, 0),
                 (770320201, 7301, 7301, 0, 0, 0),
-                (779920101, 7901, 0, 0, 0, 0),
+                (770620101, 7901, 0, 0, 0, 0),
             ],
         )
         conn.execute(
@@ -75,9 +75,14 @@ class LabyrinthExQuestTests(unittest.TestCase):
             for enemy in enemies:
                 by_quest.setdefault(enemy.quest_id, []).append(enemy)
 
-            # quest_type=1 不返回；region=6 被过滤
+            # quest_type=1 不返回；默认返回全部区域
             self.assertNotIn(770120102, by_quest)
-            self.assertNotIn(779920101, by_quest)
+            self.assertIn(770620101, by_quest)
+            self.assertEqual(by_quest[770620101][0].region, 6)
+            filtered = read_labyrinth_ex_quest_enemies(
+                path, regions=range(1, 6)
+            )
+            self.assertNotIn(770620101, {item.quest_id for item in filtered})
             # 单敌波次：原始名称不去空白
             single = by_quest[770120101][0]
             self.assertEqual(single.region, 1)

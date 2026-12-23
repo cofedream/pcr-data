@@ -70,30 +70,36 @@ class UnitFactTests(unittest.TestCase):
             facts = read_unit_facts(path)
             self.assertEqual(
                 [fact.unit_id for fact in facts],
+                [100101, 100102, 100201, 100301, 100401, 100501],
+            )
+            base_facts = read_unit_facts(path, base_form_only=True)
+            self.assertEqual(
+                [fact.unit_id for fact in base_facts],
                 [100101, 100201, 100301, 100401, 100501],
             )
-            first = facts[0]
+            by_id = {fact.unit_id: fact for fact in facts}
+            first = by_id[100101]
             self.assertIsInstance(first, UnitFact)
             self.assertEqual(first.character_id, 1001)
             self.assertEqual(first.damage_type, "PHYSICAL")
             self.assertEqual(first.search_area_width, 200)
 
-            magic = facts[1]
+            magic = by_id[100201]
             self.assertEqual(magic.unit_name, "")
             self.assertEqual(magic.damage_type, "MAGIC")
             self.assertEqual(magic.search_area_width, 0)
 
-            unknown_atk = facts[2]
+            unknown_atk = by_id[100301]
             self.assertEqual(unknown_atk.atk_type, 0)
             self.assertIsNone(unknown_atk.damage_type)
             self.assertIsNone(unknown_atk.search_area_width)
 
-            none_width = facts[3]
+            none_width = by_id[100401]
             self.assertEqual(none_width.atk_type, 3)
             self.assertIsNone(none_width.damage_type)
             self.assertIsNone(none_width.search_area_width)
 
-            float_width = facts[4]
+            float_width = by_id[100501]
             self.assertEqual(float_width.search_area_width, 200.5)
             self.assertEqual(float_width.to_dict()["character_id"], 1005)
 
@@ -153,7 +159,9 @@ class UnitServiceTests(unittest.IsolatedAsyncioTestCase):
             service = DataService(settings, assets=FakeAssets())
             await service.init()
             facts = await service.get_unit_facts()
-            self.assertEqual(len(facts), 5)
+            self.assertEqual(len(facts), 6)
+            base_facts = await service.get_unit_facts(base_form_only=True)
+            self.assertEqual(len(base_facts), 5)
             self.assertEqual(
                 await service.get_unit_equipment_slots(100101, 1),
                 [False, False, True, True, True, True],
