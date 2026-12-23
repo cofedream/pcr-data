@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -18,7 +19,7 @@ from typing import Any, Dict, List, Optional, Pattern, Tuple
 from loguru import logger
 
 from .assets import AssetClient
-from .errors import DatabaseError
+from .errors import AssetError, DatabaseError
 from .settings import DataSettings
 
 # rainbow 表项中指向真实表名的特殊键
@@ -33,6 +34,89 @@ EQUIPMENT_COLUMN = "equipment_id"
 EX_EQUIP_TABLE = "ex_equipment_data"
 EX_EQUIP_COLUMN = "ex_equipment_id"
 EX_EQUIP_CATEGORY_TABLE = "ex_equipment_category"
+EX_EQUIP_SUB_STATUS_GROUP_TABLE = "ex_equipment_sub_status_group"
+
+SQLITE_HEADER = b"SQLite format 3\x00"
+DEFAULT_MIN_DB_SIZE = 1_000_000
+DEFAULT_MAX_DB_SIZE = 512 * 1024 * 1024
+
+# 接口依赖的表与关键列：verify_database 用来确认表名/列名已用 rainbow.json 还原。
+REQUIRED_DATABASE_SCHEMA: Dict[str, Tuple[str, ...]] = {
+    "unlock_unit_condition": ("unit_id",),
+    "unit_data": ("unit_id", "unit_name", "atk_type", "search_area_width"),
+    "unit_promotion": (
+        "unit_id", "promotion_level",
+        "equip_slot_1", "equip_slot_2", "equip_slot_3",
+        "equip_slot_4", "equip_slot_5", "equip_slot_6",
+    ),
+    "labyrinth_quest_data": ("quest_id", "wave_group_id", "quest_type"),
+    "labyrinth_wave_group_data": (
+        "wave_group_id", "enemy_id_1", "enemy_id_2",
+        "enemy_id_3", "enemy_id_4", "enemy_id_5",
+    ),
+    "labyrinth_enemy_parameter": ("enemy_id", "name"),
+    "clan_battle_period": ("clan_battle_id", "start_time", "end_time"),
+    "clan_battle_2_map_data": (
+        "id", "clan_battle_id", "difficulty", "phase",
+        "lap_num_from", "lap_num_to",
+        "param_adjust_id", "param_adjust_interval",
+        "boss_id_1", "boss_id_2", "boss_id_3", "boss_id_4", "boss_id_5",
+        "wave_group_id_1", "wave_group_id_2", "wave_group_id_3",
+        "wave_group_id_4", "wave_group_id_5",
+    ),
+    "clan_battle_2_boss_data": (
+        "boss_id", "clan_battle_id", "difficulty", "order_num",
+    ),
+    "wave_group_data": (
+        "wave_group_id", "enemy_id_1", "enemy_id_2",
+        "enemy_id_3", "enemy_id_4", "enemy_id_5",
+    ),
+    "enemy_parameter": ("enemy_id", "unit_id", "name", "level"),
+    "unit_enemy_data": ("unit_id", "unit_name"),
+    "ex_equipment_data": (
+        "ex_equipment_id", "name", "rarity", "clan_battle_equip_flag",
+    ),
+    "ex_equipment_sub_status_group": ("ex_equipment_id", "group_id"),
+    "ex_equipment_enhance_data": (
+        "rarity", "enhance_level", "rankup_level", "total_point",
+    ),
+    "experience_talent_level": (
+        "talent_level", "total_point", "total_enhance_value",
+    ),
+    "talent_skill_node": (
+        "node_id", "page_num",
+        "enhance_level_id_1", "enhance_level_id_2", "enhance_level_id_3",
+        "enhance_level_id_4", "enhance_level_id_5",
+    ),
+    "team_skill_node": (
+        "node_id", "pre_node_id",
+        "enhance_level_id_1", "enhance_level_id_2", "enhance_level_id_3",
+        "enhance_level_id_4", "enhance_level_id_5",
+    ),
+    "unit_role_mastery_id": ("unit_role_id", "slot_id", "mastery_id"),
+    "unit_role_mastery_enhance_data": (
+        "mastery_id", "slot_level", "enhance_level",
+    ),
+}
+
+
+@dataclass(frozen=True)
+class DatabaseInfo:
+    """本地已校验数据库的信息。"""
+
+    version: int
+    path: Path
+    size_bytes: int
+    sha256: str
+
+
+@dataclass(frozen=True)
+class DatabaseUpdateInfo:
+    """本地版本与线上最新版本的比较结果（不下载数据库）。"""
+
+    local_version: Optional[int]
+    latest_version: int
+    update_available: bool
 
 
 @dataclass
@@ -54,6 +138,7 @@ class ExEquipmentInfo:
     max_rank_flag: bool = False
     default_stats: Dict[str, int] = field(default_factory=dict)
     max_stats: Dict[str, int] = field(default_factory=dict)
+    sub_status_group_id: Optional[int] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -72,6 +157,7 @@ class ExEquipmentInfo:
             "max_rank_flag": self.max_rank_flag,
             "default_stats": dict(self.default_stats),
             "max_stats": dict(self.max_stats),
+            "sub_status_group_id": self.sub_status_group_id,
         }
 
 
@@ -104,6 +190,147 @@ def latest_cached_version(db_dir: str | os.PathLike[str]) -> Optional[int]:
 
 def database_path(db_dir: str | os.PathLike[str], version: int) -> Path:
     return Path(db_dir) / f"{int(version)}.db"
+
+
+def _resolve_database_version(
+    path: Path, version: Optional[int] = None
+) -> int:
+    """确定 12 位数据库版本号（显式参数优先，否则取文件名）。"""
+    if version is not None:
+        try:
+            value = int(version)
+        except (TypeError, ValueError) as exc:
+            raise DatabaseError(f"无效的数据库版本号：{version!r}") from exc
+        if len(str(value)) != 12 or value <= 0:
+            raise DatabaseError(f"数据库版本号应为 12 位数字：{version!r}")
+        return value
+    parsed = parse_database_version(path)
+    if parsed is None or len(str(parsed)) != 12:
+        raise DatabaseError(
+            f"无法从文件名确定 12 位数据库版本号：{path.name}"
+        )
+    return parsed
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as fp:
+        for chunk in iter(lambda: fp.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _open_database_file(
+    path: str | os.PathLike[str],
+    *,
+    min_size: Optional[int] = None,
+    max_size: Optional[int] = None,
+) -> Tuple[Path, int]:
+    """检查文件存在、大小范围与 SQLite 文件头，返回路径与大小。"""
+    file_path = Path(path)
+    if not file_path.is_file():
+        raise DatabaseError(f"数据库不存在：{file_path}")
+    try:
+        size_bytes = file_path.stat().st_size
+    except OSError as exc:
+        raise DatabaseError(f"读取数据库信息失败：{exc}") from exc
+    if min_size is not None and size_bytes < min_size:
+        raise DatabaseError(
+            f"数据库文件过小：{size_bytes} 字节（至少 {min_size}）"
+        )
+    if max_size is not None and size_bytes > max_size:
+        raise DatabaseError(
+            f"数据库文件过大：{size_bytes} 字节（最多 {max_size}）"
+        )
+    try:
+        with open(file_path, "rb") as fp:
+            header = fp.read(len(SQLITE_HEADER))
+    except OSError as exc:
+        raise DatabaseError(f"读取数据库失败：{exc}") from exc
+    if header != SQLITE_HEADER:
+        raise DatabaseError(
+            f"不是有效的 SQLite 数据库（文件头不正确）：{file_path}"
+        )
+    return file_path, size_bytes
+
+
+def _sha256_or_error(path: Path) -> str:
+    try:
+        return _sha256_file(path)
+    except OSError as exc:
+        raise DatabaseError(f"计算数据库摘要失败：{exc}") from exc
+
+
+def read_database_info(
+    path: str | os.PathLike[str], *, version: Optional[int] = None
+) -> DatabaseInfo:
+    """轻量读取数据库版本、大小与 SHA-256（不做 full/quick_check）。"""
+    file_path, size_bytes = _open_database_file(path)
+    resolved_version = _resolve_database_version(file_path, version)
+    return DatabaseInfo(
+        version=resolved_version,
+        path=file_path,
+        size_bytes=size_bytes,
+        sha256=_sha256_or_error(file_path),
+    )
+
+
+def verify_database(
+    path: str | os.PathLike[str],
+    *,
+    min_size: int = DEFAULT_MIN_DB_SIZE,
+    max_size: int = DEFAULT_MAX_DB_SIZE,
+    version: Optional[int] = None,
+) -> DatabaseInfo:
+    """校验本地 SQLite 数据库完整性、大小、版本号与必需的还原后表结构。"""
+    file_path, size_bytes = _open_database_file(
+        path, min_size=min_size, max_size=max_size
+    )
+    resolved_version = _resolve_database_version(file_path, version)
+
+    connection: Optional[sqlite3.Connection] = None
+    try:
+        uri = f"{file_path.resolve().as_uri()}?mode=ro"
+        connection = sqlite3.connect(uri, uri=True)
+        check_rows = connection.execute("PRAGMA quick_check").fetchall()
+        if [tuple(row) for row in check_rows] != [("ok",)]:
+            raise DatabaseError(f"数据库完整性检查失败：{check_rows}")
+        tables = {
+            str(row[0])
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        for table, columns in REQUIRED_DATABASE_SCHEMA.items():
+            if table not in tables:
+                raise DatabaseError(
+                    f"数据库缺少表 {table}；"
+                    "如果这是官方数据库，请确认已经用 rainbow.json 还原表名"
+                )
+            actual_columns = {
+                str(row[1])
+                for row in connection.execute(
+                    f'PRAGMA table_info("{table}")'
+                ).fetchall()
+            }
+            missing = [column for column in columns if column not in actual_columns]
+            if missing:
+                raise DatabaseError(
+                    f"数据库表 {table} 缺少列 {', '.join(missing)}；"
+                    "请确认数据库已用最新 rainbow.json 还原"
+                )
+    except sqlite3.Error as exc:
+        raise DatabaseError(f"校验数据库失败：{exc}") from exc
+    finally:
+        if connection is not None:
+            connection.close()
+
+    return DatabaseInfo(
+        version=resolved_version,
+        path=file_path,
+        size_bytes=size_bytes,
+        sha256=_sha256_or_error(file_path),
+    )
 
 
 def _build_replacer(rainbow: dict) -> Tuple[Dict[str, str], Pattern]:
@@ -256,7 +483,9 @@ def read_ex_equipment_ids(db_path: str | os.PathLike[str]) -> List[int]:
     return read_ids(db_path, EX_EQUIP_TABLE, EX_EQUIP_COLUMN)
 
 
-def _row_to_ex_equipment(row: sqlite3.Row) -> ExEquipmentInfo:
+def _row_to_ex_equipment(
+    row: sqlite3.Row, *, sub_status_group_id: Optional[int] = None
+) -> ExEquipmentInfo:
     keys = set(row.keys())
     default_stats: Dict[str, int] = {}
     max_stats: Dict[str, int] = {}
@@ -288,6 +517,7 @@ def _row_to_ex_equipment(row: sqlite3.Row) -> ExEquipmentInfo:
         max_rank_flag=bool(get("max_rank_flag", 0)),
         default_stats=default_stats,
         max_stats=max_stats,
+        sub_status_group_id=sub_status_group_id,
     )
 
 
@@ -337,6 +567,20 @@ def read_ex_equipment(
             params.append(int(category))
         sql += " ORDER BY e.ex_equipment_id"
         rows = connection.execute(sql, params).fetchall()
+        sub_status_groups: Dict[int, Optional[int]] = {}
+        duplicate_sub_status_groups = set()
+        for row in connection.execute(
+            "SELECT ex_equipment_id, group_id "
+            "FROM ex_equipment_sub_status_group"
+        ).fetchall():
+            equipment_id = int(row[0])
+            if equipment_id in sub_status_groups:
+                duplicate_sub_status_groups.add(equipment_id)
+            sub_status_groups[equipment_id] = (
+                int(row[1]) if row[1] is not None else None
+            )
+    except DatabaseError:
+        raise
     except sqlite3.Error as exc:
         raise DatabaseError(
             f"查询 Ex 装备信息失败：{exc}；"
@@ -344,7 +588,21 @@ def read_ex_equipment(
         ) from exc
     finally:
         connection.close()
-    return [_row_to_ex_equipment(row) for row in rows]
+    result: List[ExEquipmentInfo] = []
+    for row in rows:
+        equipment_id = int(row["ex_equipment_id"])
+        if equipment_id in duplicate_sub_status_groups:
+            raise DatabaseError(
+                "ex_equipment_sub_status_group 中 "
+                f"ex_equipment_id={equipment_id} 存在多条记录"
+            )
+        result.append(
+            _row_to_ex_equipment(
+                row,
+                sub_status_group_id=sub_status_groups.get(equipment_id),
+            )
+        )
+    return result
 
 
 class DatabaseManager:
@@ -362,6 +620,7 @@ class DatabaseManager:
         *,
         force_update: bool = False,
         load_manifest: bool = True,
+        verify: bool = True,
     ) -> Path:
         """确保对应版本的数据库存在并可用，返回数据库路径。
 
@@ -370,7 +629,10 @@ class DatabaseManager:
           ``db_start`` 行为一致，不额外发请求）；
         - 本地没有数据库：查询线上最新版本并下载；
         - ``load_manifest=False``：只准备数据库，不立刻加载资源清单（调用方
-          可以等到真正需要图片资源时再懒加载，离线也能先启动）。
+          可以等到真正需要图片资源时再懒加载，离线也能先启动）；
+        - ``verify=True``：复用或落盘前都用 :func:`verify_database` 校验，
+          本地文件损坏时会保留原文件并重新下载，临时文件校验通过后才原子
+          替换；下载失败不会破坏已有缓存。
         """
         if force_update:
             version = await self.assets.latest_manifest_version()
@@ -381,8 +643,18 @@ class DatabaseManager:
 
         version = int(version)
         path = database_path(self.settings.db_dir, version)
-        if not path.is_file():
-            await self._download(version, path)
+        needs_download = not path.is_file()
+        if path.is_file() and verify:
+            try:
+                verify_database(path, version=version)
+            except DatabaseError as exc:
+                logger.warning(
+                    f"cached database version {version} is invalid, "
+                    f"will redownload: {exc}"
+                )
+                needs_download = True
+        if needs_download:
+            await self._download(version, path, verify=verify)
 
         self.ver = version
         self.path = path
@@ -391,13 +663,15 @@ class DatabaseManager:
             await self.assets.ensure_loaded(version)
         return path
 
-    async def _download(self, version: int, path: Path) -> None:
+    async def _download(
+        self, version: int, path: Path, *, verify: bool = True
+    ) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.assets.set_version(version)
         await self.assets.ensure_loaded(version)
         data = await self.assets.extract_database()
 
-        # 先写临时文件再还原表名，成功后原子改名；临时后缀不能是 .db，
+        # 先写临时文件再还原表名/校验，成功后原子改名；临时后缀不能是 .db，
         # 避免被 list_cached_databases 当成可用版本。
         tmp_path = path.with_name(f"{path.name}.{os.getpid()}.tmp")
         try:
@@ -406,12 +680,14 @@ class DatabaseManager:
                 fp.flush()
                 os.fsync(fp.fileno())
             unhash_database(tmp_path, self.settings.rainbow_path)
+            if verify:
+                verify_database(tmp_path, version=version)
             os.replace(tmp_path, path)
             logger.info(f"database version {version} updated -> {path}")
         except Exception as exc:
             if tmp_path.exists():
                 tmp_path.unlink(missing_ok=True)
-            if isinstance(exc, DatabaseError):
+            if isinstance(exc, (DatabaseError, AssetError)):
                 raise
             raise DatabaseError(f"写入数据库失败：{exc}") from exc
         finally:

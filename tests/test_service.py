@@ -9,6 +9,8 @@ from PIL import Image
 
 from pcr_data import DataService, DataSettings
 
+from helpers import prepare_master_database
+
 
 def create_db(path: Path, unit_ids, equip_ids):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -111,6 +113,7 @@ class DataServiceTests(unittest.IsolatedAsyncioTestCase):
             [100101, 100201],
             [4101101, 4101201],
         )
+        prepare_master_database(self.settings.db_dir / "202601010000.db")
         self.assets = FakeAssets()
         self.service = DataService(self.settings, assets=self.assets)
         await self.service.init()

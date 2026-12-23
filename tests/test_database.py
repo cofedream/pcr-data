@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 from pcr_data import (
+    DatabaseError,
     DatabaseManager,
     DataSettings,
     database_path,
@@ -16,6 +17,8 @@ from pcr_data import (
     read_unlock_unit_ids,
     unhash_database,
 )
+
+from helpers import prepare_master_database
 
 HASHED_TABLE = "v1_" + "a" * 64
 HASHED_COL = "b" * 64
@@ -49,6 +52,7 @@ def write_unhashed_db(path: Path):
         conn.commit()
     finally:
         conn.close()
+    prepare_master_database(path)
 
 
 def write_hashed_db(path: Path):
@@ -111,6 +115,10 @@ class DatabaseHelperTests(unittest.TestCase):
                     "category_base TEXT, outline TEXT)"
                 )
                 conn.execute(
+                    "CREATE TABLE ex_equipment_sub_status_group ("
+                    "ex_equipment_id INTEGER, group_id INTEGER)"
+                )
+                conn.execute(
                     "INSERT INTO ex_equipment_category VALUES (109, '杖', 'red', '#D23232')"
                 )
                 conn.execute(
@@ -141,6 +149,15 @@ class DatabaseHelperTests(unittest.TestCase):
                 [4101101],
             )
             self.assertEqual(read_ex_equipment(path, category=999), [])
+
+            conn = sqlite3.connect(str(path))
+            try:
+                conn.execute("DROP TABLE ex_equipment_sub_status_group")
+                conn.commit()
+            finally:
+                conn.close()
+            with self.assertRaises(DatabaseError):
+                read_ex_equipment(path)
 
     def test_unhash_database_restores_table_and_column(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -236,7 +253,7 @@ class DatabaseManagerTests(unittest.IsolatedAsyncioTestCase):
             settings = DataSettings.load(settings.data_dir)
             assets = FakeAssets(db_bytes=source.read_bytes())
             manager = DatabaseManager(settings, assets)
-            path = await manager.ensure()
+            path = await manager.ensure(verify=False)
             self.assertEqual(path.name, "202601010000.db")
             self.assertEqual(assets.extract_calls, 1)
             self.assertEqual(read_unlock_unit_ids(path), [100101, 100201])
@@ -249,7 +266,7 @@ class DatabaseManagerTests(unittest.IsolatedAsyncioTestCase):
             write_unhashed_db(database_path(settings.db_dir, 2))
             assets = FakeAssets(latest=2)
             manager = DatabaseManager(settings, assets)
-            path = await manager.ensure(force_update=True)
+            path = await manager.ensure(force_update=True, verify=False)
             self.assertEqual(path.name, "2.db")
 
     async def test_failed_download_leaves_no_db(self):

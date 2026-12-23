@@ -1,13 +1,14 @@
 """游戏资源清单、资源包与 Unity 资源解析。
 
 从 autopcr 的 ``db/assetmgr.py`` 迁移并整理而来：按 manifest 版本拉取
-AssetBundle 清单，解析出 ``资源路径 -> (md5, category)``，再通过 pool 下载
-具体资源包，并用 UnityPy 提取数据库脚本或 Texture2D 图片。
+AssetBundle 清单，解析出 ``资源路径 -> (pool hash, category)``，再通过 pool
+下载具体资源包，并用 UnityPy 提取数据库脚本或 Texture2D 图片。
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,7 @@ from .settings import DataSettings
 
 AssetEntry = Tuple[str, str]
 AssetRegistry = Dict[str, AssetEntry]
+ContentHashes = Dict[str, str]
 
 COMPACT_MANIFEST_FORMAT = 1
 MANIFEST_CATEGORY = "AssetBundles/Android"
@@ -88,7 +90,9 @@ def validate_registry(raw_assets: Any, ver: int) -> AssetRegistry:
     return registry
 
 
-def load_compact_cache(path: str | os.PathLike[str], ver: int) -> AssetRegistry:
+def _load_compact_payload(
+    path: str | os.PathLike[str], ver: int
+) -> Tuple[AssetRegistry, ContentHashes]:
     with open(path, "rb") as fp:
         payload = msgpack.unpackb(fp.read(), raw=False)
 
@@ -98,7 +102,27 @@ def load_compact_cache(path: str | os.PathLike[str], ver: int) -> AssetRegistry:
         raise ValueError(f"unsupported compact manifest format for version {ver}")
     if payload.get("version") != ver:
         raise ValueError(f"compact manifest version mismatch: expected {ver}")
-    return validate_registry(payload.get("assets"), ver)
+    registry = validate_registry(payload.get("assets"), ver)
+    raw_hashes = payload.get("content_md5s") or {}
+    if not isinstance(raw_hashes, dict):
+        raise ValueError(f"compact manifest {ver} content_md5s must be a map")
+    content_md5s: ContentHashes = {}
+    for url, md5 in raw_hashes.items():
+        if not isinstance(url, str) or not url:
+            raise ValueError(
+                f"compact manifest {ver} contains an invalid URL in content_md5s"
+            )
+        if not isinstance(md5, str) or not md5:
+            raise ValueError(
+                f"compact manifest {ver} contains an invalid content md5 for {url}"
+            )
+        content_md5s[url] = md5
+    return registry, content_md5s
+
+
+def load_compact_cache(path: str | os.PathLike[str], ver: int) -> AssetRegistry:
+    registry, _ = _load_compact_payload(path, ver)
+    return registry
 
 
 def load_legacy_cache(path: str | os.PathLike[str], ver: int) -> AssetRegistry:
@@ -141,16 +165,21 @@ def load_legacy_cache(path: str | os.PathLike[str], ver: int) -> AssetRegistry:
 
 
 def write_compact_cache(
-    path: str | os.PathLike[str], ver: int, registry: AssetRegistry
+    path: str | os.PathLike[str],
+    ver: int,
+    registry: AssetRegistry,
+    content_md5s: Optional[ContentHashes] = None,
 ) -> None:
     assets: Dict[str, Dict[str, str]] = {}
-    for url, (md5, category) in registry.items():
-        assets.setdefault(category, {})[url] = md5
+    for url, (pool_hash, category) in registry.items():
+        assets.setdefault(category, {})[url] = pool_hash
     payload = {
         "format": COMPACT_MANIFEST_FORMAT,
         "version": ver,
         "assets": assets,
     }
+    if content_md5s:
+        payload["content_md5s"] = dict(content_md5s)
     data = msgpack.packb(payload, use_bin_type=True)
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -179,6 +208,7 @@ class AssetClient:
         self.settings = settings
         self.ver: Optional[int] = None
         self.registries: AssetRegistry = {}
+        self.content_md5s: ContentHashes = {}
         self._loaded_ver: Optional[int] = None
         self._manifest_lock = asyncio.Lock()
         self._http_client = http_client
@@ -212,8 +242,13 @@ class AssetClient:
     def pool_base(self) -> str:
         return f"{RES_BASE}/pool"
 
-    async def latest_manifest_version(self) -> int:
-        """向维护公告接口查询当前最新 manifest 版本号。"""
+    async def latest_manifest_version(self, *, required: bool = False) -> int:
+        """向维护公告接口查询当前最新 manifest 版本号。
+
+        默认读取 ``manifest_ver``（客户端当前应拉取的资源清单版本）；
+        ``required=True`` 读取 ``required_manifest_ver``（强制更新要求的最低版本，
+        与 wbero/autopcr-db-builder 的判定一致）。更新窗口期两者可能不同。
+        """
         client = self._get_client()
         try:
             response = await client.post(
@@ -225,13 +260,19 @@ class AssetClient:
             payload = response.json()
         except Exception as exc:  # noqa: BLE001 - 统一包装成 AssetError
             raise AssetError(f"获取最新游戏版本失败：{exc}") from exc
-        manifest_ver = (payload.get("data") or {}).get("manifest_ver")
+        data = payload.get("data") or {}
+        key = "required_manifest_ver" if required else "manifest_ver"
+        manifest_ver = data.get(key)
         if not manifest_ver:
-            raise AssetError(f"维护公告接口未返回 manifest_ver：{payload}")
+            raise AssetError(f"维护公告接口未返回 {key}：{payload}")
         try:
             return int(manifest_ver)
         except (TypeError, ValueError) as exc:
-            raise AssetError(f"无效的 manifest_ver：{manifest_ver}") from exc
+            raise AssetError(f"无效的 {key}：{manifest_ver}") from exc
+
+    async def latest_required_manifest_version(self) -> int:
+        """读取维护公告接口的 ``required_manifest_ver``。"""
+        return await self.latest_manifest_version(required=True)
 
     # ------------------------------------------------------------ manifest
 
@@ -250,6 +291,7 @@ class AssetClient:
         manifest_url: str,
         category: str,
         registry: AssetRegistry,
+        content_md5s: ContentHashes,
         visited: Set[str],
     ) -> None:
         if manifest_url in visited:
@@ -270,42 +312,65 @@ class AssetClient:
                     f"invalid manifest line {manifest_url}:{line_number}"
                 )
 
-            url, md5 = fields[0], fields[1]
+            url = fields[0]
             if not url:
                 raise AssetError(
                     f"empty asset URL at {manifest_url}:{line_number}"
                 )
             if url.startswith("manifest/"):
-                await self._fetch_manifest(urlroot, url, category, registry, visited)
-            else:
-                if not md5:
-                    raise AssetError(
-                        f"empty asset md5 at {manifest_url}:{line_number}"
-                    )
-                registry[url] = (md5, category)
+                await self._fetch_manifest(
+                    urlroot,
+                    url,
+                    category,
+                    registry,
+                    content_md5s,
+                    visited,
+                )
+                continue
 
-    async def _fetch_registry(self, ver: int) -> AssetRegistry:
+            # 普通 manifest：url, 内容 md5, pool hash, category, size
+            # _s manifest：url, pool hash, category, size
+            if len(fields) >= 3 and len(fields[1]) == 32:
+                content_md5, pool_hash = fields[1], fields[2]
+            else:
+                content_md5, pool_hash = None, fields[1]
+            if not pool_hash:
+                raise AssetError(
+                    f"empty asset hash at {manifest_url}:{line_number}"
+                )
+            registry[url] = (pool_hash, category)
+            if content_md5:
+                content_md5s[url] = content_md5
+
+    async def _fetch_registry(
+        self, ver: int
+    ) -> Tuple[AssetRegistry, ContentHashes]:
         registry: AssetRegistry = {}
+        content_md5s: ContentHashes = {}
         urlroot = f"{self.manifest_base}/{MANIFEST_CATEGORY}/{ver}/"
         await self._fetch_manifest(
             urlroot,
             ROOT_MANIFEST,
             MANIFEST_CATEGORY,
             registry,
+            content_md5s,
             set(),
         )
         if not registry:
             raise AssetError(f"remote manifest {ver} contains no assets")
-        return registry
+        return registry, content_md5s
 
-    async def _load_registry(self, ver: int) -> AssetRegistry:
+    async def _load_registry(
+        self, ver: int
+    ) -> Tuple[AssetRegistry, ContentHashes]:
         self.settings.manifest_dir.mkdir(parents=True, exist_ok=True)
         compact_path = self._compact_cache_path(ver)
         legacy_path = self._legacy_cache_path(ver)
         registry: Optional[AssetRegistry] = None
+        content_md5s: ContentHashes = {}
 
         try:
-            registry = load_compact_cache(compact_path, ver)
+            registry, content_md5s = _load_compact_payload(compact_path, ver)
             logger.info(f"compact manifest version {ver} loaded from cache")
         except FileNotFoundError:
             pass
@@ -322,6 +387,7 @@ class AssetClient:
         if registry is None:
             try:
                 registry = load_legacy_cache(legacy_path, ver)
+                content_md5s = {}
                 logger.info(f"legacy manifest version {ver} loaded from cache")
             except FileNotFoundError:
                 pass
@@ -329,24 +395,27 @@ class AssetClient:
                 logger.warning(f"failed to load legacy manifest version {ver}: {exc}")
 
             if registry is None:
-                registry = await self._fetch_registry(ver)
+                registry, content_md5s = await self._fetch_registry(ver)
                 logger.info(f"manifest version {ver} loaded from remote")
 
             # registry 已在内存可用，缓存写失败（如磁盘满）不应阻断本次加载。
             try:
-                write_compact_cache(compact_path, ver, registry)
+                write_compact_cache(
+                    compact_path, ver, registry, content_md5s
+                )
             except OSError as exc:
                 logger.warning(
                     f"failed to write compact manifest version {ver}: {exc}"
                 )
 
-        return registry
+        return registry, content_md5s
 
     async def _ensure_loaded_locked(self, ver: int) -> None:
         if self._loaded_ver == ver:
             return
-        registry = await self._load_registry(ver)
+        registry, content_md5s = await self._load_registry(ver)
         self.registries = registry
+        self.content_md5s = content_md5s
         self._loaded_ver = ver
 
     async def ensure_loaded(self, ver: Optional[int] = None) -> None:
@@ -377,16 +446,27 @@ class AssetClient:
 
     async def download(self, url: str) -> bytes:
         """下载清单中的任意资源，例如 ``a/unit_icon_unit_100101.unity3d``。"""
-        md5, category = await self.resolve_asset(url)
-        download_url = f"{self.pool_base}/{category}/{md5[:2]}/{md5}"
+        pool_hash, category = await self.resolve_asset(url)
+        download_url = (
+            f"{self.pool_base}/{category}/{pool_hash[:2]}/{pool_hash}"
+        )
         logger.info(f"downloading asset {url} -> {download_url}")
         client = self._get_client()
         try:
             response = await client.get(download_url)
             response.raise_for_status()
-            return response.content
+            content = response.content
         except Exception as exc:  # noqa: BLE001
             raise AssetError(f"下载资源失败 {url}：{exc}") from exc
+        expected_md5 = self.content_md5s.get(url)
+        if expected_md5:
+            actual_md5 = hashlib.md5(content).hexdigest()
+            if actual_md5 != expected_md5.lower():
+                raise AssetError(
+                    f"资源 {url} 校验失败：期望 md5 {expected_md5}，"
+                    f"实际 {actual_md5}"
+                )
+        return content
 
     # ------------------------------------------------------------ Unity
 

@@ -23,6 +23,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set
 
+from ._query import open_database as _open, query_error
 from .errors import DatabaseError
 
 DIFFICULTY_TABLE = "labyrinth_difficulty_data"
@@ -185,18 +186,31 @@ class LabyrinthUnit:
         }
 
 
+@dataclass(frozen=True)
+class LabyrinthExQuestEnemy:
+    """黎明界 EX 关卡中出现的敌人（一行对应一个 (quest_id, enemy_id)）。"""
+
+    quest_id: int
+    region: int
+    wave_group_id: int
+    enemy_id: int
+    enemy_name: str
+    single_enemy: bool
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "quest_id": self.quest_id,
+            "region": self.region,
+            "wave_group_id": self.wave_group_id,
+            "enemy_id": self.enemy_id,
+            "enemy_name": self.enemy_name,
+            "single_enemy": self.single_enemy,
+        }
+
+
 def _clean_guild_name(name: str) -> str:
     """去掉表里用于换行的字面 ``\\n`` 和真实换行。"""
     return (name or "").replace("\\n", "").replace("\n", "")
-
-
-def _open(db_path: str | Path) -> sqlite3.Connection:
-    path = Path(db_path)
-    if not path.is_file():
-        raise DatabaseError(f"数据库不存在：{path}")
-    connection = sqlite3.connect(str(path))
-    connection.row_factory = sqlite3.Row
-    return connection
 
 
 def _has_table(connection: sqlite3.Connection, name: str) -> bool:
@@ -229,6 +243,89 @@ def _parse_start_time(value: str) -> Optional[datetime]:
         return datetime.strptime(value.strip(), START_TIME_FORMAT)
     except ValueError:
         return None
+
+
+# ------------------------------------------------------------ EX 关卡敌人
+
+
+def read_labyrinth_ex_quest_enemies(
+    db_path: str | Path,
+) -> List[LabyrinthExQuestEnemy]:
+    """读取黎明界 EX 挑战关卡（``quest_type=2``）的敌人列表。
+
+    一行对应一个 ``(quest_id, enemy_id)`` 命中；只返回 ``region`` 在 1..5
+    范围内的记录。调用方需自行完成名称 NFKC/trim 归一化、按
+    ``(region, 敌人名)`` 归组，以及剔除同名多敌波次的规则。任一源表
+    缺失或为空时抛 :class:`DatabaseError`。
+    """
+    connection = _open(db_path)
+    try:
+        for table in (
+            "labyrinth_quest_data",
+            "labyrinth_wave_group_data",
+            "labyrinth_enemy_parameter",
+        ):
+            has_rows = connection.execute(
+                f'SELECT 1 FROM "{table}" LIMIT 1'
+            ).fetchone()
+            if has_rows is None:
+                raise DatabaseError(f"黎明界 EX 源表 {table} 为空，数据库可能不完整")
+        rows = connection.execute(
+            """
+            SELECT q.quest_id AS quest_id,
+                   q.wave_group_id AS wave_group_id,
+                   w.enemy_id_1 AS enemy_id_1,
+                   w.enemy_id_2 AS enemy_id_2,
+                   w.enemy_id_3 AS enemy_id_3,
+                   w.enemy_id_4 AS enemy_id_4,
+                   w.enemy_id_5 AS enemy_id_5,
+                   e.enemy_id AS enemy_id,
+                   e.name AS enemy_name
+            FROM labyrinth_quest_data q
+            JOIN labyrinth_wave_group_data w
+              ON w.wave_group_id = q.wave_group_id
+            JOIN labyrinth_enemy_parameter e
+              ON e.enemy_id IN (
+                  w.enemy_id_1, w.enemy_id_2, w.enemy_id_3,
+                  w.enemy_id_4, w.enemy_id_5
+              )
+             AND e.enemy_id > 0
+            WHERE q.quest_type = 2
+            ORDER BY q.quest_id, e.enemy_id
+            """
+        ).fetchall()
+    except sqlite3.Error as exc:
+        raise query_error("查询黎明界 EX 关卡敌人失败", exc) from exc
+    finally:
+        connection.close()
+
+    result: List[LabyrinthExQuestEnemy] = []
+    seen: Set[tuple] = set()
+    for row in rows:
+        quest_id = int(row["quest_id"])
+        region = quest_id // 100000 - 7700
+        if region < 1 or region > 5:
+            continue
+        enemy_id = int(row["enemy_id"])
+        key = (quest_id, enemy_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        enemy_ids = [int(_get(row, f"enemy_id_{index}", 0)) for index in range(1, 6)]
+        single_enemy = (
+            enemy_ids[0] > 0 and all(value == 0 for value in enemy_ids[1:])
+        )
+        result.append(
+            LabyrinthExQuestEnemy(
+                quest_id=quest_id,
+                region=region,
+                wave_group_id=int(_get(row, "wave_group_id", 0)),
+                enemy_id=enemy_id,
+                enemy_name=str(row["enemy_name"] or ""),
+                single_enemy=single_enemy,
+            )
+        )
+    return result
 
 
 # ------------------------------------------------------------ 难度

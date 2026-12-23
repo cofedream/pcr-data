@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
+- 新增面向 Maa-PCR 的主库数据接口：数据库校验/信息（`verify_database`、`read_database_info`、`DatabaseInfo`、`DatabaseUpdateInfo`、`DataService.get_database_info` / `check_database_update`、`ensure_database(verify=True)`）、角色事实与装备槽位（`UnitFact`、`read_unit_facts`、`read_unit_equipment_slots`）、黎明界 EX 关卡敌人（`LabyrinthExQuestEnemy`、`read_labyrinth_ex_quest_enemies`）、公会战期次/周目/Boss（`clan_battle.py`）、Ex 装备补充与养成长表查询（`growth.py`）。
+- `DatabaseManager.ensure` / `DataService.ensure_database` 新增 `verify` 参数：复用或落盘前校验数据库大小、文件头、`quick_check`、必需表列与 12 位版本号；`AssetClient.download` 增加 manifest md5 校验；损坏缓存保留至新文件校验通过后再原子替换。
+- `AssetClient.latest_manifest_version(required=True)` / `latest_required_manifest_version()` / `DataService.check_database_update(required=True)` 支持读取维护公告的 `required_manifest_ver`。
+- `ExEquipmentInfo` 新增 `sub_status_group_id` 字段（默认 `None`）。
 - 新增黎明界迷宫查询 API：`read_labyrinth_difficulties` / `read_labyrinth_guilds` / `read_labyrinth_guild_units` 与数据类 `LabyrinthDifficulty` / `LabyrinthGuild` / `LabyrinthUnit`，并挂在 `DataService` 上：`get_labyrinth_difficulties()`、`get_labyrinth_guilds()`、`get_labyrinth_guild_units(guild_id, as_of=..., exclude_granted=...)`。
 - `LabyrinthGuild` 新增开局遗物与入场奖励：`LabyrinthRelic`（`add_relic` / `enter_relic` / `start_relics`）、`LabyrinthEnterReward`（`enter_rewards`）、`granted_unit_ids`；`unit_count` 改为剔除开局赠送角色后的可选人数。
 - 按公会查询可选角色默认剔除开局遗物赠送且不可再选择的角色（拉比林斯 → 菈比莉斯塔 106801），可传 `exclude_granted=False` 取原始成员。

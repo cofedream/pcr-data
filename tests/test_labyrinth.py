@@ -21,6 +21,8 @@ from pcr_data import (
 )
 from pcr_data.labyrinth import SUMMON_SPECIAL_COLUMN
 
+from helpers import prepare_master_database
+
 GUILD_COL = "a86311fc7e8d4d7d4a5349f642cad09fb98bd6dd55917e4778486fbe4ed2afc5"
 
 
@@ -322,6 +324,7 @@ class LabyrinthServiceTests(unittest.IsolatedAsyncioTestCase):
         self.tmpdir = tempfile.TemporaryDirectory()
         self.settings = DataSettings.load(self.tmpdir.name)
         create_labyrinth_db(self.settings.db_dir / "202601010000.db")
+        prepare_master_database(self.settings.db_dir / "202601010000.db")
         self.service = DataService(self.settings, assets=FakeAssets())
         await self.service.init()
 

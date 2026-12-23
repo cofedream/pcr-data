@@ -1,5 +1,6 @@
 """AssetClient：清单解析/缓存、资源下载与 Unity 解析。"""
 
+import hashlib
 import json
 import tempfile
 import unittest
@@ -108,17 +109,46 @@ class AssetClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await client.latest_manifest_version(), 202612111840)
         self.assertIn("get_maintenance_status", http.post_calls[0][0])
 
+    async def test_latest_required_manifest_version(self):
+        payload = {
+            "data": {
+                "manifest_ver": "202612111840",
+                "required_manifest_ver": "202612101856",
+            }
+        }
+        http = FakeHttpClient(post_payload=payload)
+        client = AssetClient(self.settings, http_client=http)
+        self.assertEqual(await client.latest_manifest_version(), 202612111840)
+        self.assertEqual(
+            await client.latest_manifest_version(required=True), 202612101856
+        )
+        self.assertEqual(
+            await client.latest_required_manifest_version(), 202612101856
+        )
+
+    async def test_missing_required_manifest_version_raises(self):
+        http = FakeHttpClient(post_payload={"data": {"manifest_ver": "1"}})
+        client = AssetClient(self.settings, http_client=http)
+        with self.assertRaises(AssetError):
+            await client.latest_manifest_version(required=True)
+
     async def test_fetch_manifest_recurses_and_writes_compact_cache(self):
         base = (
             f"{AssetClient(self.settings).manifest_base}"
             "/AssetBundles/Android/7/"
         )
-        root_text = "manifest/sub_assetmanifest,aaa,bbb,every,1,\n"
-        sub_text = "a/icon.unity3d,deadbeef,ccc,every,2,\n"
+        content_md5 = "f" * 32
+        root_text = (
+            "manifest/sub_assetmanifest,aaa,bbb,every,1,\n"
+            "manifest/sub_assetmanifest_s,ccc,ddd,every,1,\n"
+        )
+        sub_text = f"a/icon.unity3d,{content_md5},deadbeef,every,2,\n"
+        sub_s_text = "a/icon.unity3d,deadbeef,every,2,\n"
         http = FakeHttpClient(
             routes={
                 base + "manifest/manifest_assetmanifest": FakeResponse(text=root_text),
                 base + "manifest/sub_assetmanifest": FakeResponse(text=sub_text),
+                base + "manifest/sub_assetmanifest_s": FakeResponse(text=sub_s_text),
             }
         )
         client = AssetClient(self.settings, http_client=http)
@@ -127,9 +157,15 @@ class AssetClientTests(unittest.IsolatedAsyncioTestCase):
             client.registries["a/icon.unity3d"],
             ("deadbeef", "AssetBundles/Android"),
         )
+        self.assertEqual(client.content_md5s["a/icon.unity3d"], content_md5)
         cache = self.settings.manifest_dir / "7.compact.msgpack"
         self.assertTrue(cache.is_file())
         self.assertEqual(load_compact_cache(cache, 7), client.registries)
+        reloaded = AssetClient(self.settings)
+        await reloaded.ensure_loaded(7)
+        self.assertEqual(
+            reloaded.content_md5s["a/icon.unity3d"], content_md5
+        )
 
     async def test_invalid_manifest_line_raises(self):
         base = (
@@ -146,6 +182,7 @@ class AssetClientTests(unittest.IsolatedAsyncioTestCase):
             await client.ensure_loaded(8)
 
     async def test_download_resolves_pool_url(self):
+        md5 = hashlib.md5(b"payload").hexdigest()
         http = FakeHttpClient(
             routes={
                 f"{AssetClient(self.settings).pool_base}/cat/de/deadbeef": FakeResponse(
@@ -155,9 +192,27 @@ class AssetClientTests(unittest.IsolatedAsyncioTestCase):
         )
         client = AssetClient(self.settings, http_client=http)
         client.registries = {"a/foo.unity3d": ("deadbeef", "cat")}
+        client.content_md5s = {"a/foo.unity3d": md5}
         client.ver = 1
         client._loaded_ver = 1
         self.assertEqual(await client.download("a/foo.unity3d"), b"payload")
+
+    async def test_download_md5_mismatch_raises(self):
+        expected = hashlib.md5(b"expected").hexdigest()
+        http = FakeHttpClient(
+            routes={
+                f"{AssetClient(self.settings).pool_base}/cat/de/deadbeef": FakeResponse(
+                    content=b"tampered"
+                )
+            }
+        )
+        client = AssetClient(self.settings, http_client=http)
+        client.registries = {"a/foo.unity3d": ("deadbeef", "cat")}
+        client.content_md5s = {"a/foo.unity3d": expected}
+        client.ver = 1
+        client._loaded_ver = 1
+        with self.assertRaises(AssetError):
+            await client.download("a/foo.unity3d")
 
     async def test_missing_asset_raises(self):
         client = AssetClient(self.settings, http_client=FakeHttpClient())

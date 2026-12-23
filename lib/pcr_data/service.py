@@ -25,30 +25,66 @@ from typing import Any, Callable, Dict, List, Optional
 from loguru import logger
 
 from .assets import AssetClient
+from .clan_battle import (
+    ClanBattleBoss,
+    ClanBattleMap,
+    ClanBattlePeriod,
+    read_clan_battle_boss,
+    read_clan_battle_bosses,
+    read_clan_battle_maps,
+    read_clan_battle_periods,
+)
 from .database import (
+    DatabaseInfo,
     DatabaseManager,
+    DatabaseUpdateInfo,
     ExEquipmentInfo,
+    database_path,
     latest_cached_version,
     list_cached_databases,
+    read_database_info,
     read_equipment_ids,
     read_ex_equipment,
     read_ex_equipment_ids,
     read_unlock_unit_ids,
+    verify_database,
+)
+from .errors import DatabaseError
+from .growth import (
+    ExEquipmentEnhanceLevel,
+    ExperienceTalentLevel,
+    TalentSkillNode,
+    TeamSkillNode,
+    UnitRoleMasteryEnhancement,
+    UnitRoleMasterySlot,
+    read_ex_equipment_enhance_levels,
+    read_experience_talent_levels,
+    read_talent_skill_nodes,
+    read_team_skill_nodes,
+    read_unit_role_mastery_enhancements,
+    read_unit_role_mastery_slots,
 )
 from .images import ImageManager
 from .labyrinth import (
     LabyrinthDifficulty,
     LabyrinthEnterReward,
+    LabyrinthExQuestEnemy,
     LabyrinthGuild,
     LabyrinthRelic,
     LabyrinthUnit,
     read_labyrinth_difficulties,
+    read_labyrinth_ex_quest_enemies,
     read_labyrinth_guild_units,
     read_labyrinth_guilds,
 )
 from .migrate import MigrationSummary, migrate_autopcr_cache
 from .recognizer import UnitRecognizer
 from .settings import DataSettings
+from .units import (
+    UnitFact,
+    read_unit_equipment_slots,
+    read_unit_facts,
+)
 
 ProgressCallback = Callable[[str, int, int], None]
 
@@ -137,27 +173,84 @@ class DataService:
     async def latest_manifest_version(self) -> int:
         return await self.assets.latest_manifest_version()
 
+    async def latest_required_manifest_version(self) -> int:
+        return await self.assets.latest_manifest_version(required=True)
+
     async def ensure_database(
         self,
         version: Optional[int] = None,
         *,
         force_update: bool = False,
         load_manifest: bool = True,
+        verify: bool = True,
     ) -> Path:
         """确保数据库可用：本地有最新版就直接用，缺失或强制更新时再下载。
 
         ``load_manifest=False`` 时只准备数据库，资源清单等首次获取图片时再加载。
+        ``verify=True`` 时复用或落盘前都会校验数据库完整性与表结构。
         """
         await self.init()
         return await self.database.ensure(
             version,
             force_update=force_update,
             load_manifest=load_manifest,
+            verify=verify,
         )
 
     async def update_database(self) -> Path:
         """查询线上最新版本并更新数据库。"""
         return await self.ensure_database(force_update=True)
+
+    def get_database_info(
+        self, version: Optional[int] = None
+    ) -> Optional[DatabaseInfo]:
+        """返回本地已缓存数据库的版本/大小/SHA-256；不联网。
+
+        ``version=None`` 取本地最新版本文件；没有该版本文件时返回 None。
+        """
+        if version is None:
+            cached = list_cached_databases(self.settings.db_dir)
+            if not cached:
+                return None
+            version = cached[-1][0]
+        path = database_path(self.settings.db_dir, int(version))
+        if not path.is_file():
+            return None
+        return read_database_info(path, version=int(version))
+
+    async def check_database_update(
+        self, *, required: bool = False
+    ) -> DatabaseUpdateInfo:
+        """查询线上最新版本并与本地最新已校验版本比较，不下载数据库。
+
+        ``required=True`` 时使用维护公告接口的 ``required_manifest_ver``
+        （与 autopcr-db-builder 一致），默认使用 ``manifest_ver``。
+        网络失败抛 :class:`AssetError`。
+        """
+        if required:
+            latest_version = await self.assets.latest_manifest_version(
+                required=True
+            )
+        else:
+            latest_version = await self.assets.latest_manifest_version()
+        local_version: Optional[int] = None
+        for version, path in reversed(list_cached_databases(self.settings.db_dir)):
+            try:
+                verify_database(path, version=version)
+            except DatabaseError as exc:
+                logger.warning(
+                    f"ignore invalid local database version {version}: {exc}"
+                )
+                continue
+            local_version = version
+            break
+        return DatabaseUpdateInfo(
+            local_version=local_version,
+            latest_version=int(latest_version),
+            update_available=(
+                local_version is None or int(latest_version) > local_version
+            ),
+        )
 
     async def ensure_manifest(self, version: Optional[int] = None) -> int:
         """确保指定/本地最新版本的资源清单已加载，返回清单版本。"""
@@ -212,12 +305,87 @@ class DataService:
         db_path = await self.ensure_database()
         return read_ex_equipment(db_path, rarity=rarity, category=category)
 
+    # ------------------------------------------------------------ 角色基础数据
+
+    async def get_unit_facts(self) -> List[UnitFact]:
+        """读取角色基础形态的攻击类型、伤害类型与站位。"""
+        db_path = await self.ensure_database()
+        return read_unit_facts(db_path)
+
+    async def get_unit_equipment_slots(
+        self, unit_id: int, promotion_level: int
+    ) -> List[bool]:
+        """读取角色某品级的 6 个装备槽位是否存在装备。"""
+        db_path = await self.ensure_database()
+        return read_unit_equipment_slots(db_path, unit_id, promotion_level)
+
+    # ------------------------------------------------------------ 公会战与养成长表
+
+    async def get_clan_battle_periods(self) -> List[ClanBattlePeriod]:
+        db_path = await self.ensure_database()
+        return read_clan_battle_periods(db_path)
+
+    async def get_clan_battle_maps(
+        self, clan_battle_id: int
+    ) -> List[ClanBattleMap]:
+        db_path = await self.ensure_database()
+        return read_clan_battle_maps(db_path, clan_battle_id)
+
+    async def get_clan_battle_bosses(self, map_id: int) -> List[ClanBattleBoss]:
+        db_path = await self.ensure_database()
+        return read_clan_battle_bosses(db_path, map_id)
+
+    async def get_clan_battle_boss(
+        self, map_id: int, slot: int
+    ) -> ClanBattleBoss:
+        db_path = await self.ensure_database()
+        return read_clan_battle_boss(db_path, map_id, slot)
+
+    async def get_ex_equipment_enhance_levels(
+        self, rarity: int
+    ) -> List[ExEquipmentEnhanceLevel]:
+        db_path = await self.ensure_database()
+        return read_ex_equipment_enhance_levels(db_path, rarity)
+
+    async def get_experience_talent_levels(
+        self,
+    ) -> List[ExperienceTalentLevel]:
+        db_path = await self.ensure_database()
+        return read_experience_talent_levels(db_path)
+
+    async def get_talent_skill_nodes(self) -> List[TalentSkillNode]:
+        db_path = await self.ensure_database()
+        return read_talent_skill_nodes(db_path)
+
+    async def get_team_skill_nodes(self) -> List[TeamSkillNode]:
+        db_path = await self.ensure_database()
+        return read_team_skill_nodes(db_path)
+
+    async def get_unit_role_mastery_slots(
+        self,
+    ) -> List[UnitRoleMasterySlot]:
+        db_path = await self.ensure_database()
+        return read_unit_role_mastery_slots(db_path)
+
+    async def get_unit_role_mastery_enhancements(
+        self,
+    ) -> List[UnitRoleMasteryEnhancement]:
+        db_path = await self.ensure_database()
+        return read_unit_role_mastery_enhancements(db_path)
+
     # ------------------------------------------------------------ 黎明界迷宫
 
     async def get_labyrinth_difficulties(self) -> List[LabyrinthDifficulty]:
         """读取黎明界迷宫的已开放难度（当前数据版本定义的全部难度）。"""
         db_path = await self.ensure_database()
         return read_labyrinth_difficulties(db_path)
+
+    async def get_labyrinth_ex_quest_enemies(
+        self,
+    ) -> List[LabyrinthExQuestEnemy]:
+        """读取黎明界 EX 挑战关卡的敌人（region 1..5）。"""
+        db_path = await self.ensure_database()
+        return read_labyrinth_ex_quest_enemies(db_path)
 
     async def get_labyrinth_guilds(self) -> List[LabyrinthGuild]:
         """读取已开放可选公会（含开局遗物、入场奖励与剔除赠送角色后的可选人数）。"""
