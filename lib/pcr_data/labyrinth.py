@@ -208,6 +208,24 @@ class LabyrinthExQuestEnemy:
         }
 
 
+@dataclass(frozen=True)
+class LabyrinthBoss:
+    """黎明界一个区域轮转位次上的常驻 BOSS。"""
+
+    unit_id: int
+    name: str
+    area: int
+    ordinal: int
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "unit_id": self.unit_id,
+            "name": self.name,
+            "area": self.area,
+            "ordinal": self.ordinal,
+        }
+
+
 def _clean_guild_name(name: str) -> str:
     """去掉表里用于换行的字面 ``\\n`` 和真实换行。"""
     return (name or "").replace("\\n", "").replace("\n", "")
@@ -330,6 +348,123 @@ def read_labyrinth_ex_quest_enemies(
                 single_enemy=single_enemy,
             )
         )
+    return result
+
+
+# ------------------------------------------------------------ 区域 BOSS
+
+
+def read_labyrinth_bosses(
+    db_path: str | Path,
+    *,
+    areas: Optional[Sequence[int]] = None,
+) -> List[LabyrinthBoss]:
+    """读取黎明界区域 BOSS 目录。
+
+    BOSS 关卡取自 ``labyrinth_quest_data`` 的 ``quest_type=3``。每个关卡
+    通过 ``wave_group_id`` 关联波次，波次中 ``enemy_id == wave_group_id``
+    的敌人是该轮次的 BOSS；名称与 ``unit_id`` 取自
+    ``labyrinth_enemy_parameter``。同一 BOSS 的后续轮次合并为一条，
+    ``ordinal`` 是该区域首次出现顺序中的位次（从 1 开始，当前为 1..5）。
+    传 ``areas`` 时只保留指定区域。
+
+    三个源表缺失或为空时抛 :class:`DatabaseError`；表有数据但不存在
+    ``quest_type=3`` 的 BOSS 关卡时返回空列表。无法解析区域/轮转序号，
+    或同一区域的轮转序列前后不一致时也抛 :class:`DatabaseError`。
+    """
+    allowed_areas = None if areas is None else {int(area) for area in areas}
+    connection = _open(db_path)
+    try:
+        for table in (
+            "labyrinth_quest_data",
+            "labyrinth_wave_group_data",
+            "labyrinth_enemy_parameter",
+        ):
+            if connection.execute(
+                f'SELECT 1 FROM "{table}" LIMIT 1'
+            ).fetchone() is None:
+                raise DatabaseError(f"黎明界 BOSS 源表 {table} 为空，数据库可能不完整")
+        rows = connection.execute(
+            """
+            SELECT DISTINCT q.wave_group_id AS wave_group_id,
+                   e.unit_id AS unit_id,
+                   e.name AS name
+            FROM labyrinth_quest_data q
+            JOIN labyrinth_wave_group_data w
+              ON w.wave_group_id = q.wave_group_id
+            JOIN labyrinth_enemy_parameter e
+              ON e.enemy_id = w.wave_group_id
+            WHERE q.quest_type = 3
+            ORDER BY q.wave_group_id, e.unit_id
+            """
+        ).fetchall()
+    except sqlite3.Error as exc:
+        raise query_error("查询黎明界区域 BOSS 失败", exc) from exc
+    finally:
+        connection.close()
+
+    appearances: Dict[int, tuple] = {}
+    for row in rows:
+        wave_group_id = int(row["wave_group_id"])
+        unit_id = int(row["unit_id"] or 0)
+        name = str(row["name"] or "")
+        if unit_id <= 0 or not name.strip():
+            raise DatabaseError(
+                f"黎明界 BOSS 波次 {wave_group_id} 缺少有效的 unit_id 或名称"
+            )
+        value = (unit_id, name)
+        previous = appearances.get(wave_group_id)
+        if previous is not None and previous != value:
+            raise DatabaseError(
+                f"黎明界 BOSS 波次 {wave_group_id} 对应多个敌人：{previous} / {value}"
+            )
+        appearances[wave_group_id] = value
+
+    grouped: Dict[int, List[tuple]] = {}
+    for wave_group_id, (unit_id, name) in sorted(appearances.items()):
+        area = wave_group_id // 100000 - 7700
+        ordinal = (wave_group_id // 100) % 100
+        if area < 1 or ordinal < 1:
+            raise DatabaseError(
+                f"无法解析黎明界 BOSS 波次 {wave_group_id} 的区域或轮转序号"
+            )
+        grouped.setdefault(area, []).append((ordinal, unit_id, name))
+
+    result: List[LabyrinthBoss] = []
+    for area in sorted(grouped):
+        entries = sorted(grouped[area])
+        if [entry[0] for entry in entries] != list(range(1, len(entries) + 1)):
+            raise DatabaseError(f"黎明界区域 {area} 的 BOSS 轮转序号不连续")
+
+        canonical: List[tuple] = []
+        seen: Dict[int, int] = {}
+        for ordinal, unit_id, name in entries:
+            if unit_id not in seen:
+                seen[unit_id] = len(canonical)
+                canonical.append((unit_id, name))
+            elif canonical[seen[unit_id]][1] != name:
+                raise DatabaseError(
+                    f"黎明界 BOSS {unit_id} 在区域 {area} 的轮转中名称不一致"
+                )
+
+        period = len(canonical)
+        for ordinal, unit_id, name in entries:
+            if (unit_id, name) != canonical[(ordinal - 1) % period]:
+                raise DatabaseError(
+                    f"黎明界区域 {area} 的 BOSS 轮转序列在第 {ordinal} 位不一致"
+                )
+
+        if allowed_areas is not None and area not in allowed_areas:
+            continue
+        for ordinal, (unit_id, name) in enumerate(canonical, 1):
+            result.append(
+                LabyrinthBoss(
+                    unit_id=unit_id,
+                    name=name,
+                    area=area,
+                    ordinal=ordinal,
+                )
+            )
     return result
 
 

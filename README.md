@@ -43,17 +43,17 @@ pcr-data/
 
 ### 按版本安装（推荐）
 
-发版以 Git tag 为准（版本号见 `pyproject.toml`，当前为 `0.4.0`）：
+发版以 Git tag 为准（版本号见 `pyproject.toml`，当前为 `0.5.0`）：
 
 ```bash
 # 在 HoshinoBot（或任何消费方）的 venv 里：
-pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.4.0"
+pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.5.0"
 ```
 
 - **始终 pin 到 tag，不要写 `@main`**：tag 不可变，`pip freeze` 可复现；`@main` 还会遇到「版本号没变，pip 认为已满足不去拉新提交」的问题。
 - 其他插件在自己的依赖里声明同一个 pin（例如 `requirements.txt`）+ 用到的版本范围；整个 bot 进程只装一份 `pcr-data`。
 - 未安装时，其他插件 `from pcr_data import ...` 会直接 `ModuleNotFoundError`，而不是悄悄落到某个仓库副本上。
-- 后续如果发布到 PyPI，可以改用 `pcr-data==0.4.0`，语义相同。
+- 后续如果发布到 PyPI，可以改用 `pcr-data==0.5.0`，语义相同。
 
 ### 本地开发 / 作为 Hoshino 插件部署
 
@@ -132,6 +132,7 @@ python -m pcr_data ex-equip-info 4109501 4204501 4304514   # 查看 Ex 装备/�
 python -m pcr_data ex-equip-list --rarity 5                # 列出全部彩装（EX★5）
 python -m pcr_data recognizer --force    # 重新生成全部角色识别模板
 python -m pcr_data labyrinth-difficulties          # 黎明界已开放难度
+python -m pcr_data labyrinth-bosses                # 黎明界区域 BOSS 目录
 python -m pcr_data labyrinth-guilds                # 黎明界可选公会
 python -m pcr_data labyrinth-guild-units 1         # 公会 1 的可选角色（默认剔除开局赠送角色）
 python -m pcr_data labyrinth-guild-units 1 --include-granted   # 含开局赠送、不可选的角色
@@ -201,6 +202,7 @@ units = await service.get_labyrinth_guild_units(1, exclude_granted=False)  # 原
 | 角色事实 | `read_unit_facts(db_path, *, base_form_only=False) -> List[UnitFact]`、`UnitFact` | `get_unit_facts(base_form_only=False)` | `unit_data` |
 | 装备槽位 | `read_unit_equipment_slots(db_path, unit_id, promotion_level) -> List[bool]` | `get_unit_equipment_slots(unit_id, promotion_level)` | `unit_promotion` |
 | 黎明界 EX 敌人 | `read_labyrinth_ex_quest_enemies(db_path, *, regions=None) -> List[LabyrinthExQuestEnemy]`、`LabyrinthExQuestEnemy` | `get_labyrinth_ex_quest_enemies(regions=None)` | `labyrinth_quest_data` / `labyrinth_wave_group_data` / `labyrinth_enemy_parameter` |
+| 黎明界区域 BOSS | `read_labyrinth_bosses(db_path, *, areas=None) -> List[LabyrinthBoss]`、`LabyrinthBoss` | `get_labyrinth_bosses(areas=None)` | `labyrinth_quest_data` / `labyrinth_wave_group_data` / `labyrinth_enemy_parameter` |
 | 公会战期次/周目/Boss | `read_clan_battle_periods` / `read_clan_battle_maps` / `read_clan_battle_bosses(map_id, *, validate_name=True)` / `read_clan_battle_boss(map_id, slot, *, validate_name=True)`、`ClanBattlePeriod` / `ClanBattleMap` / `ClanBattleBoss` | `get_clan_battle_periods` / `get_clan_battle_maps(clan_battle_id)` / `get_clan_battle_bosses(map_id, *, validate_name=True)` / `get_clan_battle_boss(map_id, slot, *, validate_name=True)` | `clan_battle_period` / `clan_battle_2_map_data` / `clan_battle_2_boss_data` / `wave_group_data` / `enemy_parameter` / `unit_enemy_data` |
 | Ex 装备补充 | `ExEquipmentInfo.sub_status_group_id`、`read_ex_equipment_enhance_levels(db_path, rarity) -> List[ExEquipmentEnhanceLevel]` | `get_ex_equipment_enhance_levels(rarity)`、`get_ex_equipment_info(...)` | `ex_equipment_sub_status_group` / `ex_equipment_enhance_data` |
 | 养成长表 | `read_experience_talent_levels` / `read_talent_skill_nodes` / `read_team_skill_nodes` / `read_unit_role_mastery_slots` / `read_unit_role_mastery_enhancements` | 对应 `get_*` 方法 | `experience_talent_level` / `talent_skill_node` / `team_skill_node` / `unit_role_mastery_id` / `unit_role_mastery_enhance_data` |
@@ -211,6 +213,7 @@ units = await service.get_labyrinth_guild_units(1, exclude_granted=False)  # 原
 - **版本来源差异**：`latest_manifest_version()` / `check_database_update()` 默认读维护公告接口的 `manifest_ver`（客户端当前应拉取的清单版本）；传 `required=True`（或调用 `latest_required_manifest_version()`）读 `required_manifest_ver`（强制更新要求的最低版本，与 `wbero/autopcr-db-builder` 一致）。更新窗口期两者可能不同。
 - **角色事实**：`read_unit_facts` 默认返回 `unit_data` 中 `100000 <= unit_id <= 99999999` 的全部行；传 `base_form_only=True` 时只保留 `unit_id % 100 == 1` 的基础形态。`damage_type` 仅由 `atk_type` 1/2 派生为 `PHYSICAL`/`MAGIC`；`search_area_width` 仅数值类型且 0..5000 时有效；空名称保留，不合并同名 `character_id`。
 - **黎明界 EX**：`region = quest_id // 100000 - 7700`；默认返回全部区域，`regions` 可传入需要保留的区域集合。EX 依赖的三张源表缺失或为空时抛 `DatabaseError`，表中有数据但没有匹配记录时返回空列表；一行对应一个 `(quest_id, enemy_id)` 命中，名称归一化/归组/多敌剔除由调用方完成。
+- **黎明界区域 BOSS**：只读取 `labyrinth_quest_data.quest_type=3` 的关卡，以波次中 `enemy_id == wave_group_id` 的敌人为 BOSS，`unit_id` 与名称取自 `labyrinth_enemy_parameter`。同一 BOSS 的后续轮转合并为一条，`ordinal` 为同区域首次出现顺序（当前区域 3/5 各 5 个，为 1..5）；`areas` 可只返回指定区域。三张源表缺失或为空、无法解析区域/轮转序号、或同一区域轮转序列前后不一致时抛 `DatabaseError`。
 - **公会战 Boss**：`ClanBattleMap.phase` 由库中整数 1..5 转成 `"A".."E"`；`lap_num_to == -1` 转 `None`；`read_clan_battle_maps` 只返回 `lap_num_from > 0` 的周目。`read_clan_battle_boss` / `read_clan_battle_bosses` 查无、不唯一、非单 Boss 波次或 `slot` 不在 1..5 时抛错；默认还会校验 `enemy_parameter.name` 与 `unit_enemy_data.name` 一致且非空，可传 `validate_name=False` 关闭该校验（名称仍取 `unit_enemy_data.name`）。
 - **Ex 装备与成长表**：`ExEquipmentInfo.sub_status_group_id` 来自 `ex_equipment_sub_status_group`，无记录为 `None`，该表缺失或同一装备多行时抛 `DatabaseError`；`unit_role_mastery_enhance_data` 的非关键列（`enhance_value_*` / `role_param_type_*`）缺失时按 0 返回；带 `_ids` 的字段为按列顺序组成的长度 5 tuple（`0` 表示无该级）。
 
@@ -220,6 +223,7 @@ units = await service.get_labyrinth_guild_units(1, exclude_granted=False)  # 原
 
 | 方法 / 数据类 | 对应表 | 说明 |
 | --- | --- | --- |
+| `get_labyrinth_bosses(*, areas=None) -> List[LabyrinthBoss]` | `labyrinth_quest_data`（`quest_type=3`）+ `labyrinth_wave_group_data` + `labyrinth_enemy_parameter` | 区域 BOSS 目录（当前区域 3/5、每区 5 个）；`unit_id` 为 BOSS 单位 ID，`area`/`ordinal` 由波次编号推导；后续轮转合并，不含图标与默认勾选 |
 | `get_labyrinth_difficulties() -> List[LabyrinthDifficulty]` | `labyrinth_difficulty_data` | 可用难度（当前版本 1~5，按 difficulty 升序），含 `map_group_id`、`score_rate` 与扫荡奖励 |
 | `get_labyrinth_guilds() -> List[LabyrinthGuild]` | `labyrinth_enter_guild` + `enter_reward` + `relic` + `guild` + `labyrinth_npc_unit_data` | 可选起始公会（当前 10 个）；含 `start_relics`（叠加遗物 `add_relic` 与入场奖励遗物 `enter_relic`，带名称/效果/描述）、`enter_rewards`（选择印记/遗物/货币）、`granted_unit_ids`（遗物赠送不可选角色）；`unit_count` 为剔除赠送角色后的可选人数 |
 | `get_labyrinth_guild_units(guild_id, *, as_of=None, exclude_granted=True) -> List[LabyrinthUnit]` | `guild.member1..30` ∩ `labyrinth_npc_unit_data` | 指定公会的可选角色（含 `unit_id`、`unit_name`、`enhance_id`、`start_time`）；默认 `exclude_granted=True` 剔除开局遗物自动赠送的角色（如拉比林斯赠送的菈比莉斯塔 106801），传 `False` 可取原始公会成员；`as_of` 默认当前时间，按 `start_time` 过滤已生效角色；未知公会抛 `DatabaseError` |
@@ -227,7 +231,7 @@ units = await service.get_labyrinth_guild_units(1, exclude_granted=False)  # 原
 - 迷宫 `guild_id` 是独立编号（1~10），与 `guild` 表的 `guild_id` 不一致；实现里通过 `guild.guild_master = labyrinth_enter_guild.guild_master_id // 100` 定位公会成员列。
 - 开局遗物：`labyrinth_enter_guild.add_relic_id`（50001~50010）+ `labyrinth_enter_reward` 的 `reward_type=26`（40001~40010），均指向 `labyrinth_relic` 的 ★3 公会专属遗物；`LabyrinthRelic` 包含名称、描述、效果文案、`relic_mark_id` 等字段。
 - 赠送角色判定：读取开局遗物 `labyrinth_relic_effect.effect_type=2` 的效果，映射 `labyrinth_summon_unit` 特殊编号（如 40005 → 31040005 菈比莉斯塔印记）解析角色名，再从公会可选角色中剔除同名角色。
-- 底层同步读取函数：`read_labyrinth_difficulties`、`read_labyrinth_guilds`、`read_labyrinth_guild_units`，均已从 `pcr_data` 导出。
+- 底层同步读取函数：`read_labyrinth_bosses`、`read_labyrinth_difficulties`、`read_labyrinth_guilds`、`read_labyrinth_guild_units`，均已从 `pcr_data` 导出。
 
 `download_all()` 的统计对象 `DownloadSummary` 包含 `db_version`、角色图标成功/失败数、Ex 装备图标成功/失败数、识别模板数量；单张图片失败只会计数并记录日志，不会中断整个流程（与 autopcr 行为一致）。
 
@@ -346,14 +350,14 @@ PCR_DATA_FUNCTIONAL=1 pytest -m functional -q
 
 1. 更新 `pyproject.toml` 的版本号（遵循 SemVer：破坏性改动升 minor、修复升 patch，0.x 阶段 minor 也可能不兼容），更新 `CHANGELOG.md`；
 2. `pytest -q` 与 `PCR_DATA_FUNCTIONAL=1 pytest -m functional -q` 通过；
-3. 提交并打 annotated tag：`git tag -a v0.4.0 -m "pcr-data 0.4.0"`；
+3. 提交并打 annotated tag：`git tag -a v0.5.0 -m "pcr-data 0.5.0"`；
 4. 推送 `main` 和 tag：`git push origin main --follow-tags`；
-5. 消费方按 tag 安装：`pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.4.0"`。
+5. 消费方按 tag 安装：`pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.5.0"`。
 
 其他项目依赖本仓库时，**用仓库地址 + 版本 tag，不要用相对路径或 `@main`**：
 
 ```text
-pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.4.0
+pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.5.0
 ```
 
 本地开发需要改 pcr-data 时，再在目标项目的 venv 里用 `pip install -e /path/to/pcr-data` 覆盖；不要把 `-e ../pcr-data` 写进提交的依赖文件。

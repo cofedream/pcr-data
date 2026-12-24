@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- 新增黎明界区域 BOSS 目录 API：`LabyrinthBoss`、`read_labyrinth_bosses(db_path, *, areas=None)`、`DataService.get_labyrinth_bosses(areas=None)` 与 CLI `labyrinth-bosses`。
+- BOSS 目录从 `labyrinth_quest_data`（`quest_type=3`）+ `labyrinth_wave_group_data` + `labyrinth_enemy_parameter` 推导：波次中 `enemy_id == wave_group_id` 的敌人为 BOSS，`unit_id`/名称为 BOSS 单位与名称，`area`/`ordinal` 由波次编号推导（当前区域 3/5 各 5 个，每区 1..5 位）。
+- 同一 BOSS 的后续轮转合并为一条；`areas` 可按区域过滤。源表缺失/为空、区域或轮转序号不可解析、同一区域轮转序列不一致时抛 `DatabaseError`。图标与消费方默认勾选不在该接口内。
+
 ## 0.4.0
 
 - 主库数据 API 通用化：Maa-PCR 的需求作为设计参考与验证场景，接口不再定位为其专用；消费方特定的过滤/校验改为显式参数：

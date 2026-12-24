@@ -75,6 +75,11 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     labyrinth_difficulty.set_defaults(command="labyrinth-difficulties")
 
+    labyrinth_boss = sub.add_parser(
+        "labyrinth-bosses", help="列出黎明界迷宫区域 BOSS"
+    )
+    labyrinth_boss.set_defaults(command="labyrinth-bosses")
+
     labyrinth_guild = sub.add_parser(
         "labyrinth-guilds", help="列出黎明界迷宫已开放可选公会"
     )
@@ -198,6 +203,15 @@ async def _run(args: argparse.Namespace) -> int:
                     f"宝箱 {info.skip_reward_treasure_box}"
                 )
             print(f"共 {len(items)} 档难度")
+            return 0
+        if command == "labyrinth-bosses":
+            bosses = await service.get_labyrinth_bosses()
+            for boss in bosses:
+                print(
+                    f"区域 {boss.area}  第 {boss.ordinal} 位  "
+                    f"{boss.name}({boss.unit_id})"
+                )
+            print(f"共 {len(bosses)} 个区域 BOSS")
             return 0
         if command == "labyrinth-guilds":
             guilds = await service.get_labyrinth_guilds()

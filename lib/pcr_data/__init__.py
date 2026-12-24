@@ -60,12 +60,14 @@ from .growth import (
 )
 from .images import ImageManager
 from .labyrinth import (
+    LabyrinthBoss,
     LabyrinthDifficulty,
     LabyrinthEnterReward,
     LabyrinthExQuestEnemy,
     LabyrinthGuild,
     LabyrinthRelic,
     LabyrinthUnit,
+    read_labyrinth_bosses,
     read_labyrinth_difficulties,
     read_labyrinth_ex_quest_enemies,
     read_labyrinth_guild_units,
@@ -112,6 +114,7 @@ __all__ = [
     "ExEquipmentInfo",
     "ExperienceTalentLevel",
     "ImageManager",
+    "LabyrinthBoss",
     "LabyrinthDifficulty",
     "LabyrinthEnterReward",
     "LabyrinthExQuestEnemy",
@@ -146,6 +149,7 @@ __all__ = [
     "read_ex_equipment_ids",
     "read_experience_talent_levels",
     "read_ids",
+    "read_labyrinth_bosses",
     "read_labyrinth_difficulties",
     "read_labyrinth_ex_quest_enemies",
     "read_labyrinth_guild_units",

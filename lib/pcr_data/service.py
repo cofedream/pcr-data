@@ -66,12 +66,14 @@ from .growth import (
 )
 from .images import ImageManager
 from .labyrinth import (
+    LabyrinthBoss,
     LabyrinthDifficulty,
     LabyrinthEnterReward,
     LabyrinthExQuestEnemy,
     LabyrinthGuild,
     LabyrinthRelic,
     LabyrinthUnit,
+    read_labyrinth_bosses,
     read_labyrinth_difficulties,
     read_labyrinth_ex_quest_enemies,
     read_labyrinth_guild_units,
@@ -382,6 +384,13 @@ class DataService:
         return read_unit_role_mastery_enhancements(db_path)
 
     # ------------------------------------------------------------ 黎明界迷宫
+
+    async def get_labyrinth_bosses(
+        self, *, areas: Optional[Sequence[int]] = None
+    ) -> List[LabyrinthBoss]:
+        """读取黎明界区域 BOSS 目录；可传 ``areas`` 过滤区域。"""
+        db_path = await self.ensure_database()
+        return read_labyrinth_bosses(db_path, areas=areas)
 
     async def get_labyrinth_difficulties(self) -> List[LabyrinthDifficulty]:
         """读取黎明界迷宫的已开放难度（当前数据版本定义的全部难度）。"""
