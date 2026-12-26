@@ -24,6 +24,8 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(settings.db_dir, directory / "db")
             self.assertEqual(settings.manifest_dir, directory / "manifest")
             self.assertEqual(settings.image_dir, directory / "image")
+            self.assertEqual(settings.asset_dir, directory / "asset")
+            self.assertEqual(settings.ub_dir, directory / "ub")
             self.assertEqual(settings.recognizer_path, directory / "unit_recognizer.pkl")
 
     def test_rainbow_prefers_user_file_then_bundled(self):

@@ -60,6 +60,29 @@ class FunctionalTests(unittest.IsolatedAsyncioTestCase):
             "图标未写入本地缓存",
         )
 
+    async def test_unit_ub_duration_download_and_parse(self):
+        normal = await self.service.get_unit_ub_duration(100101)
+        plus = await self.service.get_unit_ub_duration(100101, ub_kind="ub_plus")
+        self.assertGreater(normal, 0)
+        self.assertGreater(plus, 0)
+        self.assertAlmostEqual(normal, 4.366667, places=5)
+        self.assertAlmostEqual(plus, 6.0, places=5)
+
+        version = int(self.service.database.ver)
+        self.assertTrue(
+            (
+                self.settings.asset_dir
+                / str(version)
+                / "a"
+                / "spine_100101_battle.cysp.unity3d"
+            ).is_file(),
+            "UB 原始资源包未按版本号缓存",
+        )
+        self.assertTrue(
+            (self.settings.ub_dir / str(version) / "100101.json").is_file(),
+            "UB 时长解析结果未按版本号缓存",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

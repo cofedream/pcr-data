@@ -16,6 +16,7 @@ from typing import List, Optional
 from . import __version__
 from .service import DataService
 from .settings import DataSettings
+from .ub_duration import UB_KINDS
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -53,6 +54,20 @@ def _build_parser() -> argparse.ArgumentParser:
     unit = sub.add_parser("unit-icon", help="获取角色图标并打印缓存路径")
     unit.add_argument("unit_id", type=int)
     unit.add_argument("--star", type=int, default=3, choices=(1, 3, 6))
+
+    ub_duration = sub.add_parser(
+        "ub-duration", help="查看角色 UB 动画时长（Spine，不含过场影片）"
+    )
+    ub_duration.add_argument(
+        "unit_ids", type=int, nargs="*", help="角色完整 unit_id；省略则列出全部"
+    )
+    ub_duration.add_argument(
+        "--kind", choices=UB_KINDS, default=None, help="只查看常态 UB 或 UB+"
+    )
+    ub_duration.add_argument("--version", type=int, default=None, help="指定游戏版本")
+    ub_duration.add_argument(
+        "--refresh", action="store_true", help="忽略并重建 UB 结果缓存"
+    )
 
     equipment = sub.add_parser("equipment-icon", help="获取普通装备图标并打印缓存路径")
     equipment.add_argument("equip_id", type=int)
@@ -156,6 +171,31 @@ async def _run(args: argparse.Namespace) -> int:
                 print("角色图标获取失败")
                 return 1
             print(f"角色图标已缓存：{service.images.unit_icon_path(args.unit_id, args.star)}")
+            return 0
+        if command == "ub-duration":
+            requested = list(args.unit_ids) or [None]
+            rows = []
+            for unit_id in requested:
+                rows.extend(
+                    await service.get_unit_ub_durations(
+                        unit_id,
+                        ub_kind=args.kind,
+                        version=args.version,
+                        refresh=args.refresh,
+                    )
+                )
+            for row in rows:
+                print(
+                    f"{row.unit_id}  {row.unit_name}  {row.ub_kind}  "
+                    f"{row.seconds:.6f}s  ({row.frames_30fps} 帧)  {row.clip_name}"
+                )
+            print(f"共 {len(rows)} 条 UB 时长")
+            if args.unit_ids:
+                found = {row.unit_id for row in rows}
+                missing = [unit_id for unit_id in args.unit_ids if unit_id not in found]
+                if missing:
+                    print("没有对应记录：" + "、".join(str(unit_id) for unit_id in missing))
+                    return 1
             return 0
         if command == "equipment-icon":
             image = await service.get_equipment_icon(args.equip_id)

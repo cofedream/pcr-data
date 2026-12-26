@@ -5,6 +5,8 @@
 - ``db/{版本}.db``：游戏数据库；
 - ``manifest/{版本}.compact.msgpack``：资源清单缓存；
 - ``image/``：图标等图片缓存；
+- ``asset/{版本}/...``：按版本缓存的原始资源包（角色 UB 动画等）；
+- ``ub/{版本}/{unit_id}.json``：按版本缓存的角色 UB 时长解析结果；
 - ``unit_recognizer.pkl``：角色识别模板；
 - ``rainbow.json``：可选，官方数据库哈希表名还原映射（不提供时使用包内自带版本）。
 
@@ -79,6 +81,16 @@ class DataSettings:
     @property
     def image_dir(self) -> Path:
         return self.data_dir / "image"
+
+    @property
+    def asset_dir(self) -> Path:
+        """按版本号隔离的原始资源包缓存目录。"""
+        return self.data_dir / "asset"
+
+    @property
+    def ub_dir(self) -> Path:
+        """按版本号隔离的角色 UB 时长结果缓存目录。"""
+        return self.data_dir / "ub"
 
     @property
     def recognizer_path(self) -> Path:

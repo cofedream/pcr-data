@@ -4,6 +4,7 @@
 
 - 获取/更新官方游戏数据库，并用 rainbow 表还原可读表名；
 - 获取 AssetBundle 资源清单并按需下载任意游戏资源；
+- 从官方战斗动画资源解析角色 UB（Union Burst）Spine 动画时长，资源与解析结果按版本号缓存；
 - 缓存角色头像、Ex 装备图标及通用图片；
 - 生成角色头像识别模板 `unit_recognizer.pkl`；
 - 提供 `DataService` API、进程级单例、命令行入口和 Hoshino 插件壳。
@@ -19,6 +20,8 @@ pcr-data/
 │   └── pcr_data/        # 数据与资源核心（不 import bot 框架，pip 包本体）
 │       ├── settings.py  # 数据目录与环境变量
 │       ├── assets.py    # 清单解析、资源下载、Unity 资源解析
+│       ├── spine.py     # cysp / Spine 3.6 二进制动画时长解析
+│       ├── ub_duration.py # 角色 UB 时长映射与版本化资源缓存
 │       ├── database.py  # 数据库下载/校验/版本选择/表名还原/ID 查询
 │       ├── units.py     # 角色事实与装备槽位查询
 │       ├── clan_battle.py # 公会战期次/周目/Boss 查询
@@ -43,17 +46,17 @@ pcr-data/
 
 ### 按版本安装（推荐）
 
-发版以 Git tag 为准（版本号见 `pyproject.toml`，当前为 `0.5.0`）：
+发版以 Git tag 为准（版本号见 `pyproject.toml`，当前为 `0.6.0`）：
 
 ```bash
 # 在 HoshinoBot（或任何消费方）的 venv 里：
-pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.5.0"
+pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.6.0"
 ```
 
 - **始终 pin 到 tag，不要写 `@main`**：tag 不可变，`pip freeze` 可复现；`@main` 还会遇到「版本号没变，pip 认为已满足不去拉新提交」的问题。
 - 其他插件在自己的依赖里声明同一个 pin（例如 `requirements.txt`）+ 用到的版本范围；整个 bot 进程只装一份 `pcr-data`。
 - 未安装时，其他插件 `from pcr_data import ...` 会直接 `ModuleNotFoundError`，而不是悄悄落到某个仓库副本上。
-- 后续如果发布到 PyPI，可以改用 `pcr-data==0.5.0`，语义相同。
+- 后续如果发布到 PyPI，可以改用 `pcr-data==0.6.0`，语义相同。
 
 ### 本地开发 / 作为 Hoshino 插件部署
 
@@ -78,7 +81,7 @@ from pcr_data import DataSettings, DataService, configure_service
 
 ## 数据目录
 
-数据库、资源清单、图片和识别模板默认放在 `~/.pcr_data`；所有插件应通过部署环境统一设置 `PCR_DATA_DIR`（例如写在 HoshinoBot 的环境里），不要在插件 import 时各自改写。目录布局与 autopcr 的 `cache/` 兼容，已有 autopcr 缓存可以直接迁移/合并进来（不会重新下载）：
+数据库、资源清单、按版本缓存的 UB 资源/结果、图片和识别模板默认放在 `~/.pcr_data`；所有插件应通过部署环境统一设置 `PCR_DATA_DIR`（例如写在 HoshinoBot 的环境里），不要在插件 import 时各自改写。目录布局与 autopcr 的 `cache/` 兼容，已有 autopcr 缓存可以直接迁移/合并进来（不会重新下载）：
 
 ```bash
 python -m pcr_data migrate /path/to/autopcr/cache
@@ -93,6 +96,12 @@ pcr_data/
 │   └── 202612111840.db           # 官方数据库（已还原表名）
 ├── manifest/
 │   └── 202612111840.compact.msgpack  # 资源清单缓存（兼容旧 .json）
+├── asset/
+│   └── 202612111840/
+│       └── a/spine_100101_battle.cysp.unity3d   # 按版本缓存的 UB 原始动画包
+├── ub/
+│   └── 202612111840/
+│       └── 100101.json                           # 按版本缓存的 UB 时长结果
 ├── image/
 │   ├── unit_icon_unit_100131.png     # 角色图标
 │   ├── icon_icon_equipment_140000.png        # 普通装备图标
@@ -126,6 +135,9 @@ python -m pcr_data db --update           # 检查线上最新版本并更新数�
 python -m pcr_data db --version 202612111840
 python -m pcr_data manifest              # 加载并缓存当前资源清单
 python -m pcr_data unit-icon 100101 --star 3
+python -m pcr_data ub-duration 100101 100201    # 查看角色 UB 时长（Spine 动画）
+python -m pcr_data ub-duration --kind ub_plus   # 列出全部 UB+
+python -m pcr_data ub-duration 100101 --refresh # 忽略结果缓存重新解析
 python -m pcr_data equipment-icon 140000     # 普通装备图标
 python -m pcr_data ex-equip-icon 4101101     # Ex 装备图标
 python -m pcr_data ex-equip-info 4109501 4204501 4304514   # 查看 Ex 装备/彩装信息
@@ -162,6 +174,12 @@ rainbow = await service.list_ex_equipment(rarity=5)          # 彩装（EX★5�
 # 资源清单与任意资源
 version = await service.ensure_manifest()
 raw = await service.get_asset("a/unit_icon_unit_100131.unity3d")
+
+# 角色 UB 时长（Spine 动画；首次查询会按版本下载所需资源并缓存解析结果）
+ub = await service.get_unit_ub_duration(100101)             # 常态 UB，单位秒
+ub_plus = await service.get_unit_ub_duration(100101, ub_kind="ub_plus")
+rows = await service.get_unit_ub_durations(100101)          # List[UbDuration]
+all_normal = await service.get_unit_ub_durations(ub_kind="normal")
 
 # 图片资源（PIL.Image；命中缓存不再下载；单张失败返回 None）
 icon = await service.get_unit_icon(100101, 3)                # 角色图标（支持完整角色 ID 或角色编号）
@@ -217,6 +235,48 @@ units = await service.get_labyrinth_guild_units(1, exclude_granted=False)  # 原
 - **公会战 Boss**：`ClanBattleMap.phase` 由库中整数 1..5 转成 `"A".."E"`；`lap_num_to == -1` 转 `None`；`read_clan_battle_maps` 只返回 `lap_num_from > 0` 的周目。`read_clan_battle_boss` / `read_clan_battle_bosses` 查无、不唯一、非单 Boss 波次或 `slot` 不在 1..5 时抛错；默认还会校验 `enemy_parameter.name` 与 `unit_enemy_data.name` 一致且非空，可传 `validate_name=False` 关闭该校验（名称仍取 `unit_enemy_data.name`）。
 - **Ex 装备与成长表**：`ExEquipmentInfo.sub_status_group_id` 来自 `ex_equipment_sub_status_group`，无记录为 `None`，该表缺失或同一装备多行时抛 `DatabaseError`；`unit_role_mastery_enhance_data` 的非关键列（`enhance_value_*` / `role_param_type_*`）缺失时按 0 返回；带 `_ids` 的字段为按列顺序组成的长度 5 tuple（`0` 表示无该级）。
 
+### 角色 UB 时长 API
+
+从官方 AssetBundle 里的战斗 Spine 动画解析每个可编队角色释放 UB 的动画时长，口径是 **Spine `Animation.duration`（秒；多段顺序播放时求和）**，`UbDuration.frames_30fps` 给出按 30fps 折算的帧数。它**不包含**过场影片（USM）、镜头、粒子特效或 1x/2x/4x 倍速带来的实际墙钟差异；`sp_union_burst` 是另一套机制，当前不展开。
+
+| 方法 / 数据类 | 说明 |
+| --- | --- |
+| `DataService.get_unit_ub_durations(unit_id=None, *, ub_kind=None, version=None, refresh=False) -> List[UbDuration]` | 不传 `unit_id` 返回全部可编队角色的 UB 记录；`ub_kind` 可选 `"normal"` / `"ub_plus"`；需要联网时只下载所选角色缺失的资源包 |
+| `DataService.get_unit_ub_duration(unit_id, *, ub_kind="normal", variant=0, version=None, refresh=False) -> Optional[float]` | 返回某一类 UB 的耗时（秒）。同一角色同一类有多个状态分支时用 `variant` 选择（按片段编号排序）；没有该记录返回 `None` |
+| `UbDurationManager.get_unit_ub_durations(db_path, *, version=None, unit_ids=None, refresh=False)` / `get_unit_ub_duration(...)` | 不经过 `DataService` 的底层管理器；`version` 默认取 `db_path` 文件名中的 12 位版本号 |
+| `UbDuration` | 字段：`unit_id`、`unit_name`、`ub_kind`、`clip_names`（tuple）、`clip_name`（用 ` + ` 连接的展示串）、`seconds`、`frames_30fps`、`note`；`to_dict()` 便于序列化 |
+
+映射规则（与国服 `202612111840` 核对）：
+
+- 只统计 `unit_data` ∩ `chara_identity` ∩ `unit_skill_data` 中至少一个 UB 技能非 0 的单位；当前 322 个单位、394 条记录（`normal` 323 条 + `ub_plus` 71 条），与 `ub-duration-cn-202612111840` 的交付逐项一致。
+- 常态 UB 默认取 `<unit_id>_skill0`；`ub_plus` 取 `<unit_id>_skill_evolution0`。
+- 7 个公主形态（`180101`、`180201`、`180301`、`180401`、`180501`、`180601`、`181201`）没有 `_skill0`，UB 使用 `PRINCESS_SKILL`，按阶段顺序对 `<unit_id>_p_1_skill … <unit_id>_p_N_skill` 求和；`_skill1` 是主技能 1，不会误用。其专属 USM 过场影片不在本接口内。
+- `111501`（克莉丝提娜（圣诞节））的 `_skill0` 是 0 秒占位，返回 `_skill0_1`（3.933333s）与 `_skill0_2`（4.1s）两个硬币状态分支。
+- `105701`（姬塔）的 UB+ 使用 `170301` 形态战斗动画 `170301_skill_evolution0`（6s）；映射由 `union_burst_evolution // 10` 自动识别。
+- 缺失必要动画、时长非正或解析失败抛 `AssetError`（Spine 层为它的子类 `SpineError`）；缺少 `unit_data` / `chara_identity` / `unit_skill_data` 等表或列抛 `DatabaseError`。
+
+资源缓存（全部按版本号隔离）：
+
+- 原始资源包：`asset/{版本}/a/spine_*.cysp.unity3d`，由 `AssetClient` 从清单下载，命中缓存不联网；同一版本的资源内容由清单固定。
+- 解析结果：`ub/{版本}/{unit_id}.json`，命中后不再解析任何动画；只查一个角色时不会下载其他角色的资源。
+- `refresh=True` 忽略并重建所选角色的结果缓存，仍复用原始资源包；若原始包已损坏（不是有效 UnityFS 头）会按版本重新下载。切换数据库版本后使用各自的 `asset/{新版本}` 与 `ub/{新版本}`，不会混版。
+
+```python
+# 单个角色的常态 UB / UB+
+seconds = await service.get_unit_ub_duration(100101)            # 4.366667
+seconds_plus = await service.get_unit_ub_duration(100101, ub_kind="ub_plus")  # 6.0
+
+# 全部状态分支与片段名
+rows = await service.get_unit_ub_durations(111501)
+[(row.ub_kind, row.clip_names, row.seconds) for row in rows]
+# [('normal', ('111501_skill0_1',), 3.933333), ('normal', ('111501_skill0_2',), 4.1)]
+
+# 全量（仅首次需要下载/解析）
+normal_rows = await service.get_unit_ub_durations(ub_kind="normal")
+```
+
+底层解析可直接使用 `pcr_data.spine`：`parse_cysp()`、`merge_cysp_parts()`、`read_skeleton_data()`、`read_cysp_animations()`、`extract_cysp_from_bundle()`。解析器按 Spine 3.6 二进制格式实现，只读动画名与时长，不依赖 Node 或 Spine 商业运行时。
+
 ### 黎明界迷宫 API
 
 数据全部来自已还原表名的官方 masterdata，不联网、只查本地数据库；「已开放」指当前数据版本内已定义的全量内容，账号级解锁进度不在 masterdata 中。
@@ -258,6 +318,7 @@ from pcr_data import (
     AssetClient,
     DatabaseManager,
     ImageManager,
+    UbDurationManager,
     UnitRecognizer,
     DataSettings,
 )
@@ -267,11 +328,13 @@ assets = AssetClient(settings)
 database = DatabaseManager(settings, assets)
 images = ImageManager(settings, assets)
 recognizer = UnitRecognizer(settings.recognizer_path)
+ub_durations = UbDurationManager(settings, assets)
 ```
 
 - `AssetClient`：`latest_manifest_version()`、`init(ver)`、`download(url)`、`unit_icon(unit_number)`、`equipment_icon(equip_id)`、`ex_equip_icon(equip_id)`、`get_image(prefix, name)`、`extract_database()`；
 - `DatabaseManager`：`ensure(version=None, *, force_update=False, load_manifest=True, verify=True)`；
 - `ImageManager`：`get_unit_icon(unit_id, star=3)`、`get_equipment_icon(equip_id)`、`get_ex_equip_icon(equip_id)`、`get_image(prefix, image_name)`、`normalize_unit_icon(...)`；
+- `UbDurationManager`：`get_unit_ub_durations(db_path, *, version=None, unit_ids=None, refresh=False)`、`get_unit_ub_duration(db_path, unit_id, *, ub_kind="normal", variant=0, ...)`、`asset_cache_path(version, url)`、`unit_cache_path(version, unit_id)`、`list_cached_versions()`；
 - `UnitRecognizer`：`update(unit_ids, icon_getter, force=False)`、`templates`、`process_image(image)`；
 - 模块函数：`read_unlock_unit_ids`、`read_equipment_ids`、`read_ex_equipment_ids`、`read_ex_equipment`、`read_ids`、`unhash_database`、`list_cached_databases`、`read_labyrinth_difficulties`、`read_labyrinth_guilds`、`read_labyrinth_guild_units` 等。
 
@@ -320,6 +383,7 @@ icon = await service.get_unit_icon(100101, 3)
 - **不依赖 bot 框架**：`lib/pcr_data` 不 import hoshino / nonebot，协议与获取逻辑可被 autopcr 适配层、独立脚本复用；
 - **不依赖 SQLAlchemy**：只读取少量 ID 列表，直接用标准库 `sqlite3`，避免引入 autopcr 庞大的 ORM 模型；
 - **缓存兼容 autopcr**：图片文件名、清单 compact 缓存格式、数据库文件名和识别模板路径都与 autopcr 保持一致；
+- **UB 时长资源按版本隔离**：原始 `.cysp.unity3d` 与解析结果分别落在 `asset/{版本}/`、`ub/{版本}/`；Spine 3.6 解析器为纯 Python 实现，不引入 Node/Spine 运行时依赖；
 - **单图失败降级**：图标下载/解析失败返回 `None` 并记日志，不阻断批量任务；
 - **不偷偷建后台任务**：所有网络与文件操作都在显式调用的方法里完成；
 - **壳不劫持导入**：`lib/` 只通过 pip 发行版对外提供，插件壳不修改 `sys.path` / `PCR_DATA_DIR`，也不在 import 阶段初始化单例，避免进程里出现两份 `pcr_data`。
@@ -350,14 +414,14 @@ PCR_DATA_FUNCTIONAL=1 pytest -m functional -q
 
 1. 更新 `pyproject.toml` 的版本号（遵循 SemVer：破坏性改动升 minor、修复升 patch，0.x 阶段 minor 也可能不兼容），更新 `CHANGELOG.md`；
 2. `pytest -q` 与 `PCR_DATA_FUNCTIONAL=1 pytest -m functional -q` 通过；
-3. 提交并打 annotated tag：`git tag -a v0.5.0 -m "pcr-data 0.5.0"`；
+3. 提交并打 annotated tag：`git tag -a v0.6.0 -m "pcr-data 0.6.0"`；
 4. 推送 `main` 和 tag：`git push origin main --follow-tags`；
-5. 消费方按 tag 安装：`pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.5.0"`。
+5. 消费方按 tag 安装：`pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.6.0"`。
 
 其他项目依赖本仓库时，**用仓库地址 + 版本 tag，不要用相对路径或 `@main`**：
 
 ```text
-pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.5.0
+pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.6.0
 ```
 
 本地开发需要改 pcr-data 时，再在目标项目的 venv 里用 `pip install -e /path/to/pcr-data` 覆盖；不要把 `-e ../pcr-data` 写进提交的依赖文件。

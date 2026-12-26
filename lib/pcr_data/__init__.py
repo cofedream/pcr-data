@@ -43,7 +43,7 @@ from .database import (
     unhash_database,
     verify_database,
 )
-from .errors import AssetError, DataError, DatabaseError
+from .errors import AssetError, DataError, DatabaseError, SpineError
 from .growth import (
     ExEquipmentEnhanceLevel,
     ExperienceTalentLevel,
@@ -84,6 +84,7 @@ from .runtime import (
 )
 from .service import DataService, DownloadSummary
 from .settings import DataSettings
+from .ub_duration import UbDuration, UbDurationManager
 from .units import (
     UnitFact,
     read_unit_equipment_slots,
@@ -122,8 +123,11 @@ __all__ = [
     "LabyrinthRelic",
     "LabyrinthUnit",
     "MigrationSummary",
+    "SpineError",
     "TalentSkillNode",
     "TeamSkillNode",
+    "UbDuration",
+    "UbDurationManager",
     "UnitCell",
     "UnitFact",
     "UnitRecognizer",

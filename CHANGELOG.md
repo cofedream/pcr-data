@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0
+
+- 新增角色 UB 时长 API：`UbDuration`、`UbDurationManager`、`DataService.get_unit_ub_durations(unit_id=None, *, ub_kind=None, version=None, refresh=False)` 与 `DataService.get_unit_ub_duration(unit_id, *, ub_kind="normal", variant=0, version=None, refresh=False)`，以及 CLI `ub-duration`。
+- 口径为 UB 对应的 Spine `Animation.duration`（秒，附 `frames_30fps`）：常态 UB 默认取 `<unit_id>_skill0`，`ub_plus` 取 `<unit_id>_skill_evolution0`；7 个公主形态按 `PRINCESS_SKILL` 顺序求和 `p_1_skill…p_N_skill`；`111501` 的 `_skill0` 是 0 秒占位，返回 `_skill0_1`/`_skill0_2` 两个状态分支；`105701` 的 UB+ 使用 `170301` 形态动画。不含 USM 过场影片、镜头与特效墙钟时间，也不展开 `sp_union_burst`。
+- 新增 `spine.py`：纯 Python 的 cysp/Spine 3.6 最小只读解析器，从 `spine_*.cysp.unity3d` 的 TextAsset 合并 `CHARA_BASE` + `COMMON_BATTLE` + `BATTLE` 并读取每个动画时长；不依赖 Node/Spine 商业运行时。
+- 资源按版本号本地缓存：原始资源包写入 `asset/{版本}/a/...`，每个角色的解析结果写入 `ub/{版本}/{unit_id}.json`；命中结果缓存不再下载/解析，只拉取所查询角色缺失的资源包，`refresh=True` 可忽略结果缓存重建。
+- 新增 `SpineError`；`DataSettings` 新增 `asset_dir`、`ub_dir`；`DataService.status()` 增加 `ub_versions`。
+
 ## 0.5.0
 
 - 新增黎明界区域 BOSS 目录 API：`LabyrinthBoss`、`read_labyrinth_bosses(db_path, *, areas=None)`、`DataService.get_labyrinth_bosses(areas=None)` 与 CLI `labyrinth-bosses`。

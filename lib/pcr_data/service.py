@@ -82,6 +82,11 @@ from .labyrinth import (
 from .migrate import MigrationSummary, migrate_autopcr_cache
 from .recognizer import UnitRecognizer
 from .settings import DataSettings
+from .ub_duration import (
+    UbDuration,
+    UbDurationManager,
+    normalize_ub_kind,
+)
 from .units import (
     UnitFact,
     read_unit_equipment_slots,
@@ -124,6 +129,7 @@ class DataService:
         database: Optional[DatabaseManager] = None,
         images: Optional[ImageManager] = None,
         recognizer: Optional[UnitRecognizer] = None,
+        ub_durations: Optional[UbDurationManager] = None,
     ):
         self.settings = settings or DataSettings.load()
         self.assets = assets or AssetClient(self.settings)
@@ -131,6 +137,9 @@ class DataService:
         self.images = images or ImageManager(self.settings, self.assets)
         self.recognizer = recognizer or UnitRecognizer(
             self.settings.recognizer_path
+        )
+        self.ub_durations = ub_durations or UbDurationManager(
+            self.settings, self.assets
         )
         self._initialized = False
 
@@ -142,6 +151,8 @@ class DataService:
             self.settings.db_dir,
             self.settings.manifest_dir,
             self.settings.image_dir,
+            self.settings.asset_dir,
+            self.settings.ub_dir,
         ):
             directory.mkdir(parents=True, exist_ok=True)
         self._initialized = True
@@ -322,6 +333,61 @@ class DataService:
         """读取角色某品级的 6 个装备槽位是否存在装备。"""
         db_path = await self.ensure_database()
         return read_unit_equipment_slots(db_path, unit_id, promotion_level)
+
+    async def get_unit_ub_durations(
+        self,
+        unit_id: Optional[int] = None,
+        *,
+        ub_kind: Optional[str] = None,
+        version: Optional[int] = None,
+        refresh: bool = False,
+    ) -> List[UbDuration]:
+        """获取角色 UB 的 Spine 动画时长列表。
+
+        不传 ``unit_id`` 返回全部可编队角色；``ub_kind`` 可选
+        ``"normal"``（常态 UB）或 ``"ub_plus"``（6★ UB+）。需要实例与资源
+        清单；下载的 ``.cysp.unity3d`` 与解析结果都按版本号缓存在本地。
+        """
+        kind = normalize_ub_kind(ub_kind)
+        db_path = await self.ensure_database(version)
+        actual_version = int(self.database.ver)
+        await self.ensure_manifest(actual_version)
+        rows = await self.ub_durations.get_unit_ub_durations(
+            db_path,
+            version=actual_version,
+            unit_ids=None if unit_id is None else [int(unit_id)],
+            refresh=refresh,
+        )
+        if kind is not None:
+            rows = [row for row in rows if row.ub_kind == kind]
+        return rows
+
+    async def get_unit_ub_duration(
+        self,
+        unit_id: int,
+        *,
+        ub_kind: str = "normal",
+        variant: int = 0,
+        version: Optional[int] = None,
+        refresh: bool = False,
+    ) -> Optional[float]:
+        """获取某角色一类 UB 的耗时（秒），没有对应记录时返回 ``None``。
+
+        同一角色同一类 UB 有多个状态分支时用 ``variant`` 选择（按片段编号
+        排序，默认取第一个）；需要片段名或分支全貌时用
+        :meth:`get_unit_ub_durations`。
+        """
+        kind = normalize_ub_kind(ub_kind)
+        rows = await self.get_unit_ub_durations(
+            unit_id,
+            ub_kind=kind,
+            version=version,
+            refresh=refresh,
+        )
+        selected = [row for row in rows if row.ub_kind == kind]
+        if variant < 0 or variant >= len(selected):
+            return None
+        return selected[variant].seconds
 
     # ------------------------------------------------------------ 公会战与养成长表
 
@@ -525,6 +591,7 @@ class DataService:
             "db_version": self.database.ver,
             "databases": [version for version, _ in databases],
             "manifests": sorted(manifest_versions),
+            "ub_versions": self.ub_durations.list_cached_versions(),
             "image_count": image_count,
             "recognizer_ready": self.settings.recognizer_path.is_file(),
         }
@@ -542,11 +609,17 @@ class DataService:
             if status["manifests"]
             else "无"
         )
+        ub_text = (
+            "、".join(str(v) for v in status["ub_versions"])
+            if status["ub_versions"]
+            else "无"
+        )
         return (
             f"数据目录：{status['data_dir']}\n"
             f"数据库版本：{current_db}\n"
             f"本地数据库：{db_text}\n"
             f"本地清单：{manifest_text}\n"
+            f"UB 时长缓存：{ub_text}\n"
             f"图片缓存：{status['image_count']} 张\n"
             f"识别模板：{'已生成' if status['recognizer_ready'] else '未生成'}"
         )
