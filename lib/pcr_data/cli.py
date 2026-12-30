@@ -5,18 +5,32 @@
 - ``python -m pcr_data status``：查看本地缓存状态；
 - ``python -m pcr_data db --update``：更新游戏数据库；
 - ``python -m pcr_data unit-icon 100101 --star 3``：获取单张角色图标。
+- ``python -m pcr_data rainbow check``：查看当前生效的 rainbow 映射；
+- ``python -m pcr_data rainbow generate <apk>``：从客户端安装包本地生成
+  rainbow 映射并安装到当前区服数据目录（不联网）；
+- ``python -m pcr_data rainbow install <rainbow.json>``：校验并安装外部
+  rainbow 映射（例如从 rainbow-auto 分支或社区下载）。
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import re
+import sqlite3
+import sys
+from pathlib import Path
 from typing import List, Optional
 
-from . import __version__
+from . import __version__, rainbow
+from .database import REQUIRED_DATABASE_SCHEMA, list_cached_databases
+from .regions import RegionError
 from .service import DataService
-from .settings import DataSettings
+from .settings import RAINBOW_SOURCE_ENV, DataSettings
 from .ub_duration import UB_KINDS
+
+_HASHED_TABLE_NAME = re.compile(r"v1_[0-9a-f]{64}")
+_HASHED_COLUMN_NAME = re.compile(r"[0-9a-f]{64}")
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -54,6 +68,48 @@ def _build_parser() -> argparse.ArgumentParser:
     database = sub.add_parser("db", help="准备或更新游戏数据库")
     database.add_argument("--version", type=int, default=None, help="指定数据库版本")
     database.add_argument("--update", action="store_true", help="强制检查线上最新版本")
+
+    rainbow_parser = sub.add_parser(
+        "rainbow",
+        help="生成、安装或检查 rainbow 映射（本地操作，不联网）",
+    )
+    rainbow_sub = rainbow_parser.add_subparsers(
+        dest="rainbow_action", metavar="{generate,install,check}", required=True
+    )
+    rainbow_generate = rainbow_sub.add_parser(
+        "generate",
+        help="从客户端安装包生成本地 rainbow 映射并安装到当前区服数据目录",
+    )
+    rainbow_generate.add_argument(
+        "package",
+        help="客户端安装包路径（.apk / .xapk / .apks）或 global-metadata.dat",
+    )
+    rainbow_generate.add_argument(
+        "-o",
+        "--output",
+        metavar="PATH",
+        default=None,
+        help="输出路径（默认：当前区服数据目录下的 rainbow.json）",
+    )
+    rainbow_install = rainbow_sub.add_parser(
+        "install",
+        help="校验并安装外部 rainbow JSON 到当前区服数据目录",
+    )
+    rainbow_install.add_argument(
+        "mapping",
+        help="rainbow JSON 文件路径（如从 rainbow-auto 分支或社区下载）",
+    )
+    rainbow_install.add_argument(
+        "-o",
+        "--output",
+        metavar="PATH",
+        default=None,
+        help="安装路径（默认：当前区服数据目录下的 rainbow.json）",
+    )
+    rainbow_sub.add_parser(
+        "check",
+        help="检查当前生效的 rainbow 映射（只读，可同时检查本地数据库还原情况）",
+    )
 
     manifest = sub.add_parser("manifest", help="加载并缓存资源清单")
     manifest.add_argument("--version", type=int, default=None, help="指定清单版本")
@@ -144,12 +200,208 @@ def _progress(stage: str, current: int, total: int) -> None:
         print(f"[Ex装备图标] {current}/{total}")
 
 
+def _rainbow_target(settings: DataSettings, output: Optional[str]) -> Path:
+    """rainbow generate/install 的目标路径；默认落在当前区服数据目录。"""
+    if output:
+        return Path(output).expanduser()
+    return settings.region_dir / "rainbow.json"
+
+
+def _region_database_files(settings: DataSettings):
+    """返回该区服按版本升序排列的本地数据库 ``[(版本, 路径)]``。
+
+    只接受与区服位数一致的文件名（国服 12 位、台服 8 位），其他文件忽略。
+    """
+    result = []
+    for _version, path in list_cached_databases(settings.db_dir):
+        try:
+            version = settings.region_config.parse_filename_version(path.stem)
+        except RegionError:
+            continue
+        result.append((version, path))
+    return result
+
+
+def _inspect_database_hashes(path: Path) -> tuple[int, int]:
+    """只读统计本地数据库中尚未还原的 ``v1_`` 表与哈希列数量。
+
+    以 ``mode=ro`` URI 打开 SQLite，不会创建或修改数据库文件。
+    """
+    uri = f"{path.resolve().as_uri()}?mode=ro"
+    connection = sqlite3.connect(uri, uri=True)
+    try:
+        connection.execute("PRAGMA query_only = ON")
+        tables = [
+            str(row[0])
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        ]
+        hashed_tables = sum(
+            1 for name in tables if _HASHED_TABLE_NAME.fullmatch(name)
+        )
+        hashed_columns = 0
+        for name in tables:
+            quoted = name.replace('"', '""')
+            for row in connection.execute(f'PRAGMA table_info("{quoted}")'):
+                if _HASHED_COLUMN_NAME.fullmatch(str(row[1])):
+                    hashed_columns += 1
+        return hashed_tables, hashed_columns
+    finally:
+        connection.close()
+
+
+def _rainbow_note_effective(settings: DataSettings, target: Path) -> None:
+    """环境变量指向别处时提示目标文件不会立即生效。"""
+    if (
+        settings.rainbow_source != RAINBOW_SOURCE_ENV
+        or settings.rainbow_path is None
+    ):
+        return
+    effective = Path(settings.rainbow_path)
+    if effective != target:
+        print(
+            f"注意：PCR_DATA_RAINBOW 指向 {effective}，"
+            f"新文件 {target} 在取消该环境变量前不会生效"
+        )
+
+
+def _install_rainbow_mapping(
+    settings: DataSettings, mapping: dict, target: Path
+) -> int:
+    """备份已有目标后原子安装映射；失败保留旧目标并返回非零。"""
+    try:
+        backup = rainbow.install_mapping(target, mapping)
+    except (rainbow.RainbowError, OSError) as exc:
+        print(f"错误：安装 rainbow 映射到 {target} 失败：{exc}", file=sys.stderr)
+        return 1
+    print(f"已安装 rainbow 映射：{target}")
+    if backup is not None:
+        print(f"已备份原文件：{backup}")
+    else:
+        print("目标原本不存在，未创建备份")
+    _rainbow_note_effective(settings, target)
+    return 0
+
+
+def _rainbow_generate(settings: DataSettings, args: argparse.Namespace) -> int:
+    target = _rainbow_target(settings, args.output)
+    try:
+        mapping = rainbow.generate_from_package(args.package, settings.region)
+    except (rainbow.RainbowError, OSError) as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 1
+    tables, fields = rainbow.mapping_stats(mapping)
+    print(
+        f"已从 metadata 解析出{settings.region_config.label} "
+        f"{tables} 张表、{fields} 个字段"
+    )
+    try:
+        rainbow.validate_mapping(
+            mapping, required_tables=REQUIRED_DATABASE_SCHEMA
+        )
+    except rainbow.RainbowError as exc:
+        print(f"错误：rainbow 映射校验失败：{exc}", file=sys.stderr)
+        return 1
+    return _install_rainbow_mapping(settings, mapping, target)
+
+
+def _rainbow_install(settings: DataSettings, args: argparse.Namespace) -> int:
+    source = Path(args.mapping).expanduser()
+    target = _rainbow_target(settings, args.output)
+    try:
+        mapping = rainbow.load_mapping(source)
+    except (OSError, ValueError) as exc:
+        print(f"错误：无法读取 rainbow 映射 {source}：{exc}", file=sys.stderr)
+        return 1
+    tables, fields = rainbow.mapping_stats(mapping)
+    print(f"已读取 {source}：{tables} 张表、{fields} 个字段")
+    try:
+        rainbow.validate_mapping(
+            mapping, required_tables=REQUIRED_DATABASE_SCHEMA
+        )
+    except rainbow.RainbowError as exc:
+        print(f"错误：rainbow 映射校验失败：{exc}", file=sys.stderr)
+        return 1
+    return _install_rainbow_mapping(settings, mapping, target)
+
+
+def _rainbow_check(settings: DataSettings) -> int:
+    path = settings.rainbow_path
+    label = settings.rainbow_source_label
+    print(f"rainbow 映射：{path}（来源：{label}，{settings.rainbow_source}）")
+    if path is None or not Path(path).is_file():
+        print(f"错误：rainbow 映射不存在：{path}", file=sys.stderr)
+        return 1
+    try:
+        mapping = rainbow.load_mapping(path)
+    except (OSError, ValueError) as exc:
+        print(f"错误：无法读取 rainbow 映射 {path}：{exc}", file=sys.stderr)
+        return 1
+    tables, fields = rainbow.mapping_stats(mapping)
+    print(f"区服：{settings.region_config.label}（{settings.region}）")
+    print(f"表数：{tables}  字段数：{fields}")
+    try:
+        rainbow.validate_mapping(mapping)
+    except rainbow.RainbowError as exc:
+        print(f"错误：rainbow 映射格式错误：{exc}", file=sys.stderr)
+        return 1
+    required = tuple(REQUIRED_DATABASE_SCHEMA)
+    missing = rainbow.missing_required_tables(mapping, required)
+    if missing:
+        print(f"必需表：不齐全（缺少 {len(missing)} 张：{'、'.join(missing)}）")
+        print(f"错误：缺少必需表：{'、'.join(missing)}", file=sys.stderr)
+        return 1
+    print(f"必需表：齐全（{len(required)} 张）")
+
+    databases = _region_database_files(settings)
+    if not databases:
+        print("本地数据库：无（跳过数据库还原检查）")
+        return 0
+    for version, db_path in reversed(databases):
+        try:
+            hashed_tables, hashed_columns = _inspect_database_hashes(db_path)
+        except (OSError, sqlite3.Error) as exc:
+            print(f"本地数据库：{db_path.name} 无法读取（{exc}），跳过")
+            continue
+        print(f"本地数据库：{settings.format_version(version)}（{db_path}）")
+        if hashed_tables or hashed_columns:
+            print(
+                f"数据库还原：仍有 v1_ 表 {hashed_tables} 张、哈希列 "
+                f"{hashed_columns} 列（当前 rainbow 可能未生效或数据库尚未还原）"
+            )
+        else:
+            print("数据库还原：已全部还原（v1_ 表 0 张、哈希列 0 列）")
+        break
+    else:
+        print("本地数据库：无法读取（跳过数据库还原检查）")
+    return 0
+
+
+def _run_rainbow(settings: DataSettings, args: argparse.Namespace) -> int:
+    action = getattr(args, "rainbow_action", None)
+    if action == "generate":
+        return _rainbow_generate(settings, args)
+    if action == "install":
+        return _rainbow_install(settings, args)
+    if action == "check":
+        return _rainbow_check(settings)
+    print(
+        "错误：缺少 rainbow 子命令（generate / install / check）",
+        file=sys.stderr,
+    )
+    return 2
+
+
 async def _run(args: argparse.Namespace) -> int:
     settings = DataSettings.load(args.data_dir, region=args.region)
+    command = args.command or "download"
+    if command == "rainbow":
+        # rainbow 是纯本地操作：不创建 DataService、不 init/close，也不会联网。
+        return _run_rainbow(settings, args)
     service = DataService(settings)
     try:
         await service.init()
-        command = args.command or "download"
         if command == "status":
             print(service.status_text())
             return 0

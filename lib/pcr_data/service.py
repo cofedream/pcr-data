@@ -622,10 +622,20 @@ class DataService:
                     manifest_versions.add(int(stem))
 
         databases = list_cached_databases(self.settings.db_dir)
+        rainbow_path = self.settings.rainbow_path
+        rainbow = {
+            "path": str(rainbow_path) if rainbow_path is not None else None,
+            "source": self.settings.rainbow_source,
+            "label": self.settings.rainbow_source_label,
+            "exists": bool(
+                rainbow_path is not None and Path(rainbow_path).is_file()
+            ),
+        }
         return {
             "data_dir": str(self.settings.data_dir),
             "region": self.settings.region,
             "region_dir": str(self.settings.region_dir),
+            "rainbow": rainbow,
             "db_version": self.database.ver,
             "databases": [version for version, _ in databases],
             "manifests": sorted(manifest_versions),
@@ -657,10 +667,15 @@ class DataService:
             if status["ub_versions"]
             else "无"
         )
+        rainbow = status["rainbow"]
+        rainbow_text = rainbow["path"] or "未配置"
+        if not rainbow["exists"]:
+            rainbow_text += "（文件不存在）"
         return (
             f"区服：{self.settings.region_config.label}"
             f"（{self.settings.region}）\n"
             f"数据目录：{status['region_dir']}\n"
+            f"rainbow 映射：{rainbow_text}（{rainbow['label']}，{rainbow['source']}）\n"
             f"数据库版本：{current_db}\n"
             f"本地数据库：{db_text}\n"
             f"本地清单：{manifest_text}\n"

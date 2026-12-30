@@ -1,0 +1,296 @@
+name: rainbow-auto
+
+# 每日检测国服客户端是否更新（gameinfo -> 失败回退官网 config.js），只在变化时
+# 用 HTTP Range 取 global-metadata.dat（约 13MB）并重新生成 rainbow 映射。
+# 结果只提交到独立的 rainbow-auto 分支；不会自动合并 main、打 tag 或发 release。
+# 台服（tw）官方没有 APK 直链：默认只跑 cn；tw 通过 workflow_dispatch 的 apk_url
+# 手动触发（整包下载/解码，上限由 max_download_mb 控制）。
+on:
+  schedule:
+    - cron: "23 8 * * *" # 16:23 Asia/Shanghai；错开整点，降低延迟/被丢弃概率
+  workflow_dispatch:
+    inputs:
+      regions:
+        description: "要处理的区服（逗号分隔：cn、tw）；tw 需要同时提供 apk_url"
+        required: false
+        default: "cn"
+        type: string
+      apk_url:
+        description: "可选：手动安装包 https 直链（APK/XAPK/APKS 或 global-metadata.dat）；只能配合单个区服"
+        required: false
+        default: ""
+        type: string
+      force:
+        description: "强制重新生成（忽略版本 / metadata 未变化）"
+        required: false
+        default: false
+        type: boolean
+      dry_run:
+        description: "只检测并生成到 staging/artifact，不提交到 rainbow-auto"
+        required: false
+        default: false
+        type: boolean
+      max_download_mb:
+        description: "Range 失败时整包下载的大小上限（MB）；0 表示禁用整包回退"
+        required: false
+        default: "400"
+        type: string
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: rainbow-auto
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Detect and publish rainbow update
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Load previous state from rainbow-auto
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/rainbow-out"
+          echo '{}' > "$RUNNER_TEMP/rainbow-prev-state.json"
+          if git fetch origin refs/heads/rainbow-auto:refs/remotes/origin/rainbow-auto 2>/dev/null; then
+            if git show refs/remotes/origin/rainbow-auto:rainbow-state.json > "$RUNNER_TEMP/rainbow-state-from-branch.json" 2>/dev/null; then
+              mv "$RUNNER_TEMP/rainbow-state-from-branch.json" "$RUNNER_TEMP/rainbow-prev-state.json"
+              echo "已恢复 rainbow-auto 分支上的上一份 state"
+            else
+              echo "rainbow-auto 分支上没有 rainbow-state.json，按首次运行处理"
+            fi
+          else
+            echo "远端没有 rainbow-auto 分支（或无法拉取），按首次运行处理"
+          fi
+
+      - name: Detect and generate
+        id: sync
+        env:
+          REGIONS: ${{ inputs.regions || 'cn' }}
+          APK_URL: ${{ inputs.apk_url }}
+          FORCE: ${{ inputs.force }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          MAX_DOWNLOAD_MB: ${{ inputs.max_download_mb || '400' }}
+          PYTHONUTF8: "1"
+        run: |
+          set -euo pipefail
+          if ! [[ "$MAX_DOWNLOAD_MB" =~ ^[0-9]+$ ]]; then
+            echo "::error::max_download_mb 必须是非负整数，收到：$MAX_DOWNLOAD_MB"
+            exit 1
+          fi
+          args=(
+            --regions "$REGIONS"
+            --state "$RUNNER_TEMP/rainbow-prev-state.json"
+            --out-dir "$RUNNER_TEMP/rainbow-out"
+            --decoder tools/decode_rainbow.py
+            --max-download-bytes "$((10#$MAX_DOWNLOAD_MB * 1024 * 1024))"
+          )
+          if [ -n "$APK_URL" ]; then args+=(--apk-url "$APK_URL"); fi
+          if [ "$FORCE" = "true" ]; then args+=(--force); fi
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          python tools/rainbow_sync.py "${args[@]}"
+
+      - name: Publish to rainbow-auto
+        if: ${{ steps.sync.outputs.changed == 'true' && inputs.dry_run != true }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          STAGING="$RUNNER_TEMP/rainbow-out"
+          if [ ! -f "$STAGING/rainbow-state.json" ]; then
+            echo "::error::staging 缺少 rainbow-state.json，拒绝发布"
+            exit 1
+          fi
+          files=(lib/pcr_data/data/rainbow.json lib/pcr_data/data/rainbow_tw.json rainbow-state.json)
+          detail=$(python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          state = json.loads((Path(os.environ["RUNNER_TEMP"]) / "rainbow-out" / "rainbow-state.json").read_text(encoding="utf-8"))
+          parts = []
+          for region in ("cn", "tw"):
+              entry = state.get(region)
+              if isinstance(entry, dict):
+                  version = entry.get("app_version") or entry.get("version_code") or "?"
+                  parts.append(f"{region} {version}")
+          print(", ".join(parts))
+          PY
+          ) || detail=""
+          commit_msg="chore(rainbow): auto-update $(date -u +%Y-%m-%d)"
+          if [ -n "$detail" ]; then commit_msg="$commit_msg ($detail)"; fi
+          for attempt in 1 2 3; do
+            echo "::group::Publish attempt $attempt"
+            git reset --hard HEAD >/dev/null
+            # 每次都重新拉取远端：push 失败通常是因为其它运行先更新了 rainbow-auto。
+            git fetch origin refs/heads/rainbow-auto:refs/remotes/origin/rainbow-auto 2>/dev/null || true
+            if git rev-parse --verify --quiet refs/remotes/origin/rainbow-auto >/dev/null; then
+              base=refs/remotes/origin/rainbow-auto
+            else
+              git fetch origin refs/heads/main:refs/remotes/origin/main 2>/dev/null || true
+              if git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
+                base=refs/remotes/origin/main
+              else
+                base=HEAD
+              fi
+            fi
+            git checkout -B rainbow-auto "$base"
+            mkdir -p lib/pcr_data/data
+            cp "$STAGING/rainbow-state.json" rainbow-state.json
+            for f in lib/pcr_data/data/rainbow.json lib/pcr_data/data/rainbow_tw.json; do
+              if [ -f "$STAGING/$f" ]; then cp "$STAGING/$f" "$f"; fi
+            done
+            for f in "${files[@]}"; do
+              if [ -e "$f" ]; then git add -- "$f"; fi
+            done
+            if git diff --cached --quiet; then
+              echo "生成内容与 rainbow-auto 分支一致，无需提交"
+              echo "::endgroup::"
+              exit 0
+            fi
+            git commit -m "$commit_msg"
+            if git push origin HEAD:refs/heads/rainbow-auto; then
+              echo "已推送到 rainbow-auto"
+              echo "::endgroup::"
+              exit 0
+            fi
+            echo "::warning::推送失败（第 ${attempt}/3 次），将基于最新远端分支重新覆盖生成文件后重试"
+            echo "::endgroup::"
+            sleep $((attempt * 5))
+          done
+          echo "::error::推送 rainbow-auto 失败（已重试 3 次）"
+          exit 1
+
+      - name: Write job summary
+        if: always()
+        env:
+          CHANGED: ${{ steps.sync.outputs.changed }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          REGIONS: ${{ inputs.regions || 'cn' }}
+        run: |
+          set -euo pipefail
+          python - "$RUNNER_TEMP/rainbow-out/rainbow-state.json" "$GITHUB_STEP_SUMMARY" "$CHANGED" "$DRY_RUN" "$REGIONS" <<'PY'
+          import json
+          import os
+          import sys
+
+          state_path, summary_path, changed, dry_run, regions = sys.argv[1:6]
+          lines = [
+              "## rainbow-auto",
+              "",
+              f"- regions: `{regions}`",
+              f"- changed: `{changed or 'unknown'}`",
+              f"- dry_run: `{dry_run or 'false'}`",
+              "",
+          ]
+          if os.path.isfile(state_path):
+              state = json.loads(open(state_path, encoding="utf-8").read())
+              lines += [
+                  "### State 摘要",
+                  "",
+                  "| region | app_version | version_code | tables | fields | metadata_sha256 | generated_at |",
+                  "| --- | --- | --- | --- | --- | --- | --- |",
+              ]
+
+              def cell(value):
+                  text = "—" if value is None else str(value)
+                  return text.replace("|", "\\|").replace("\n", " ")
+
+              for region in ("cn", "tw"):
+                  entry = state.get(region)
+                  if not isinstance(entry, dict):
+                      continue
+                  row = [
+                      region,
+                      cell(entry.get("app_version")),
+                      cell(entry.get("version_code")),
+                      cell(entry.get("table_count")),
+                      cell(entry.get("field_count")),
+                      cell(entry.get("metadata_sha256")),
+                      cell(entry.get("generated_at")),
+                  ]
+                  lines.append("| " + " | ".join(row) + " |")
+              lines.append("")
+              lines.append("（state 中的 URL / 输入文件名不在此展示；完整 state 见 artifact 与 rainbow-auto 分支。）")
+          else:
+              lines.append("本次运行没有生成 staging state（没有变化或运行失败）。")
+          with open(summary_path, "a", encoding="utf-8") as handle:
+              handle.write("\n".join(lines) + "\n")
+          PY
+
+      - name: Upload staging output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rainbow-output
+          path: ${{ runner.temp }}/rainbow-out
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Open or update failure issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REGIONS: ${{ inputs.regions || 'cn' }}
+          APK_URL: ${{ inputs.apk_url }}
+        run: |
+          set -euo pipefail
+          title="rainbow-auto 自动更新失败"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          if [ -n "$APK_URL" ]; then
+            apk_line="已提供（内容不在此处展示）"
+          else
+            apk_line="未提供"
+          fi
+          body=$(cat <<EOF
+          ## rainbow-auto 自动更新失败
+
+          - 运行日志：${run_url}
+          - 触发方式：\`${GITHUB_EVENT_NAME}\`
+          - 区服：\`${REGIONS}\`
+          - 手动 apk_url：${apk_line}
+          - 时间（UTC）：$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+          ### 排查方向
+
+          1. 网络 / B 站接口或 CDN 临时失败：先看日志，通常下次定时运行即可恢复，也可以手动重跑。
+          2. \`global-metadata.dat\` 格式升级或解析失败：需要更新 \`tools/decode_rainbow.py\`（当前仅支持 IL2CPP metadata v31）。
+          3. 表数量骤降 / 结构校验失败：脚本已拒绝写入 staging；请人工比对新客户端与现有 \`rainbow.json\`，确认后用 \`--min-table-ratio\` 调低阈值再跑。
+          4. 台服：官方没有 APK 直链，需要用 workflow_dispatch 提供 \`apk_url\`（APK/XAPK/APKS/global-metadata.dat 的 https 直链）。
+          5. 整包回退超过 400MB 上限：确认来源可信后，用 workflow_dispatch 调大 \`max_download_mb\`。
+
+          ### 手动更新
+
+          - Actions → **rainbow-auto** → **Run workflow**：填写 \`apk_url\` 可绕过自动源；\`force=true\` 强制重新生成；\`dry_run=true\` 只生成 artifact。
+          - 本地生成（任选一种）：
+
+            \`\`\`bash
+            python tools/decode_rainbow.py /path/to/client.apk --region cn -o rainbow.json
+            # 台服：--region tw -o rainbow_tw.json
+            \`\`\`
+
+          - 生成成功后，由维护者把 \`rainbow-auto\` 分支的 \`lib/pcr_data/data/rainbow.json\`、\`rainbow_tw.json\`、\`rainbow-state.json\` 按需合并进 \`main\`；workflow 不会自动合并、打 tag 或发 release。
+          EOF
+          )
+          existing=$(gh issue list --state open --search 'rainbow-auto in:title' --limit 50 --json number,title --jq 'first(.[] | select(.title == "rainbow-auto 自动更新失败") | .number) // empty')
+          if [ -n "$existing" ]; then
+            echo "更新已有失败 issue #$existing"
+            gh issue comment "$existing" --body "$body"
+          else
+            echo "创建新的失败 issue"
+            gh issue create --title "$title" --body "$body"
+          fi

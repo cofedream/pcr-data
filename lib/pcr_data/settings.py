@@ -15,6 +15,12 @@
 - ``rainbow.json``：可选，官方数据库哈希表名还原映射（不提供时使用包内自带
   的国服 ``rainbow.json`` 或台服 ``rainbow_tw.json``）。
 
+``rainbow_path`` 的生效来源记录在 ``rainbow_source`` 中，取值为
+``explicit``（显式传入）、``env``（``PCR_DATA_RAINBOW``）、``user``
+（``region_dir/rainbow.json``）或 ``bundled``（包内自带）；
+``rainbow_source_label`` 给出中文说明。直接给 ``rainbow_path`` 赋值会被视为
+显式指定。
+
 路径与区服覆盖方式（环境变量优先）：
 
 - ``PCR_DATA_DIR``：数据根目录；
@@ -39,6 +45,17 @@ from .regions import (
     normalize_region,
 )
 
+RAINBOW_SOURCE_EXPLICIT = "explicit"
+RAINBOW_SOURCE_ENV = "env"
+RAINBOW_SOURCE_USER = "user"
+RAINBOW_SOURCE_BUNDLED = "bundled"
+RAINBOW_SOURCE_LABELS = {
+    RAINBOW_SOURCE_EXPLICIT: "显式指定",
+    RAINBOW_SOURCE_ENV: "环境变量 PCR_DATA_RAINBOW",
+    RAINBOW_SOURCE_USER: "用户数据目录",
+    RAINBOW_SOURCE_BUNDLED: "包内自带",
+}
+
 
 def default_data_dir() -> Path:
     override = os.environ.get("PCR_DATA_DIR")
@@ -54,6 +71,16 @@ class DataSettings:
     rainbow_path: Optional[Path] = None
     region: str = field(default_factory=default_region)
     resource_version: Optional[int] = None
+    # 由 __post_init__ / 赋值自动维护，不从构造函数传入。
+    rainbow_source: str = field(
+        default=RAINBOW_SOURCE_BUNDLED, init=False, repr=False, compare=False
+    )
+
+    def __setattr__(self, name: str, value) -> None:
+        object.__setattr__(self, name, value)
+        if name == "rainbow_path":
+            # 兼容既有代码直接给 settings.rainbow_path 赋值：视为显式指定。
+            object.__setattr__(self, "rainbow_source", RAINBOW_SOURCE_EXPLICIT)
 
     def __post_init__(self) -> None:
         self.data_dir = Path(self.data_dir).expanduser()
@@ -78,15 +105,18 @@ class DataSettings:
             override = os.environ.get("PCR_DATA_RAINBOW")
             if override:
                 self.rainbow_path = Path(override).expanduser()
+                self.rainbow_source = RAINBOW_SOURCE_ENV
             else:
                 user_path = self.region_dir / "rainbow.json"
-                self.rainbow_path = (
-                    user_path
-                    if user_path.exists()
-                    else bundled_rainbow_path(self.region)
-                )
+                if user_path.exists():
+                    self.rainbow_path = user_path
+                    self.rainbow_source = RAINBOW_SOURCE_USER
+                else:
+                    self.rainbow_path = bundled_rainbow_path(self.region)
+                    self.rainbow_source = RAINBOW_SOURCE_BUNDLED
         else:
             self.rainbow_path = Path(self.rainbow_path).expanduser()
+            self.rainbow_source = RAINBOW_SOURCE_EXPLICIT
 
     @classmethod
     def load(
@@ -117,6 +147,11 @@ class DataSettings:
     @property
     def region_config(self) -> RegionConfig:
         return get_region_config(self.region)
+
+    @property
+    def rainbow_source_label(self) -> str:
+        """rainbow 来源的中文说明（用于状态与 check 输出）。"""
+        return RAINBOW_SOURCE_LABELS.get(self.rainbow_source, self.rainbow_source)
 
     @property
     def region_dir(self) -> Path:

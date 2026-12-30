@@ -1,9 +1,11 @@
 """DataService：批量下载流程、资源查询与状态汇总。"""
 
+import os
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -218,6 +220,46 @@ class DataServiceTests(unittest.IsolatedAsyncioTestCase):
         text = self.service.status_text()
         self.assertIn("202601010000", text)
         self.assertIn("未生成", text)
+        self.assertIn("rainbow", status)
+        self.assertIn("rainbow 映射", text)
+
+    async def test_status_reports_rainbow_path_and_source(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("PCR_DATA_RAINBOW", None)
+                settings = DataSettings.load(tmpdir)
+                rainbow = settings.rainbow_path
+                self.assertEqual(settings.rainbow_source, "bundled")
+                service = DataService(settings, assets=FakeAssets())
+                await service.init()
+                try:
+                    status = service.status()
+                    self.assertEqual(status["rainbow"]["path"], str(rainbow))
+                    self.assertEqual(status["rainbow"]["source"], "bundled")
+                    self.assertEqual(status["rainbow"]["label"], "包内自带")
+                    self.assertTrue(status["rainbow"]["exists"])
+                    text = service.status_text()
+                    self.assertIn(f"rainbow 映射：{rainbow}", text)
+                    self.assertIn("包内自带", text)
+                finally:
+                    await service.close()
+
+            # 数据目录里出现用户 rainbow.json 后，状态来源与路径随之变化。
+            user_rainbow = Path(tmpdir) / "rainbow.json"
+            user_rainbow.write_text("{}", encoding="utf-8")
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("PCR_DATA_RAINBOW", None)
+                settings = DataSettings.load(tmpdir)
+            service = DataService(settings, assets=FakeAssets())
+            await service.init()
+            try:
+                status = service.status()
+                self.assertEqual(status["rainbow"]["path"], str(user_rainbow))
+                self.assertEqual(status["rainbow"]["source"], "user")
+                self.assertEqual(status["rainbow"]["label"], "用户数据目录")
+                self.assertIn("用户数据目录", service.status_text())
+            finally:
+                await service.close()
 
     async def test_close_closes_assets(self):
         await self.service.close()

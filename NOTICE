@@ -6,6 +6,9 @@ Copyright (C) 2026 pcr-data contributors
 角色识别模板构建等功能。`lib/pcr_data/data/rainbow.json` 同样来自 autopcr（已同步至上游 main 的最新映射）；
 `lib/pcr_data/data/rainbow_tw.json` 来自 autopcr 的台服分支
 （jajajag/autopcr），用于还原台服 masterdata 的哈希表名/列名。
+`lib/pcr_data/rainbow.py` 与 `tools/decode_rainbow.py` 的 metadata-only
+提取方案与已验证的表/列别名参考了 jajajag/autopcr 的
+`data/decode_rainbow_tw.py`，并重写为无需原生反汇编的实现。
 
 上游来源与许可证：
 

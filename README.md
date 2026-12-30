@@ -3,6 +3,7 @@
 公主连结游戏数据与资源核心。把 [autopcr](https://github.com/cc004/autopcr) 的 `_download_data.py` 及其数据/图片/清单获取能力抽取出来，做成与 [pcr-account](https://github.com/cofedream/pcr-account) 同风格的基础包：
 
 - 获取/更新官方游戏数据库，并用 rainbow 表还原可读表名（支持国服 `cn` 与台服 `tw`）；
+- 可从客户端 APK 的 IL2CPP metadata 自主生成国服/台服 rainbow 映射，并支持每日自动检测与用户自助更新（不再必须等待上游维护者）；
 - 获取 AssetBundle 资源清单并按需下载任意游戏资源；
 - 从官方战斗动画资源解析角色 UB（Union Burst）Spine 动画时长，资源与解析结果按版本号缓存；
 - 缓存角色头像、Ex 装备图标及通用图片；
@@ -20,6 +21,7 @@ pcr-data/
 │   └── pcr_data/        # 数据与资源核心（不 import bot 框架，pip 包本体）
 │       ├── settings.py  # 数据目录与环境变量
 │       ├── regions.py   # 区服配置（国服/台服资源入口、版本格式）
+│       ├── rainbow.py   # 从 APK metadata 自主生成/校验/安装 rainbow（纯标准库）
 │       ├── assets.py    # 清单解析、资源下载、Unity 资源解析
 │       ├── spine.py     # cysp / Spine 3.6 二进制动画时长解析
 │       ├── ub_duration.py # 角色 UB 时长映射与版本化资源缓存
@@ -36,6 +38,11 @@ pcr-data/
 │       └── data/
 │           ├── rainbow.json      # 国服表名/列名还原映射
 │           └── rainbow_tw.json   # 台服表名/列名还原映射
+├── tools/
+│   ├── decode_rainbow.py  # 从 APK 独立生成 rainbow 的薄包装（兼容旧入口）
+│   └── rainbow_sync.py    # 每日自动检测/只取 metadata/生成 rainbow 的同步脚本
+├── .github/workflows/
+│   └── rainbow-auto.yml   # 每日定时检测并更新独立的 rainbow-auto 分支
 ├── tests/               # pytest / unittest（含联网功能测试）
 ├── pyproject.toml       # 打包 pcr-data 发行版（版本号唯一来源）
 └── requirements.txt
@@ -49,17 +56,17 @@ pcr-data/
 
 ### 按版本安装（推荐）
 
-发版以 Git tag 为准（版本号见 `pyproject.toml`，当前为 `0.7.1`）：
+发版以 Git tag 为准（版本号见 `pyproject.toml`，当前为 `0.8.0`）：
 
 ```bash
 # 在 HoshinoBot（或任何消费方）的 venv 里：
-pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.7.1"
+pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.8.0"
 ```
 
 - **始终 pin 到 tag，不要写 `@main`**：tag 不可变，`pip freeze` 可复现；`@main` 还会遇到「版本号没变，pip 认为已满足不去拉新提交」的问题。
 - 其他插件在自己的依赖里声明同一个 pin（例如 `requirements.txt`）+ 用到的版本范围；整个 bot 进程只装一份 `pcr-data`。
 - 未安装时，其他插件 `from pcr_data import ...` 会直接 `ModuleNotFoundError`，而不是悄悄落到某个仓库副本上。
-- 后续如果发布到 PyPI，可以改用 `pcr-data==0.7.1`，语义相同。
+- 后续如果发布到 PyPI，可以改用 `pcr-data==0.8.0`，语义相同。
 
 ### 本地开发 / 作为 Hoshino 插件部署
 
@@ -169,9 +176,98 @@ PCR_DATA_REGION=tw python -m pcr_data download
 python -m pcr_data --region tw db --version 00620001
 python -m pcr_data --region tw manifest
 python -m pcr_data --region tw unit-icon 100101 --star 3
+
+# rainbow：自主生成/安装/检查（本地操作，不联网）
+python -m pcr_data --region cn rainbow generate /path/to/gzlj_12.6.1.apk
+python -m pcr_data --region tw rainbow generate /path/to/PrincessConnect.apks
+python -m pcr_data rainbow check
+python -m pcr_data rainbow install /path/to/rainbow.json
 ```
 
 `--region`、`--data-dir` 是全局参数，写在子命令之前；`download_data.py` 兼容入口可通过 `PCR_DATA_REGION` / `PCR_DATA_RESOURCE_VERSION` 环境变量指定台服。
+
+## rainbow 映射：自主生成与自动更新
+
+游戏的 masterdata SQLite 中表名/列名是哈希形式，rainbow 映射决定如何还原成可读名称。本仓库既可继续使用包内自带的 `rainbow.json` / `rainbow_tw.json`，也可以**直接从客户端 APK 自主生成**，不再依赖上游维护者更新。
+
+### 什么时候需要更新 rainbow
+
+- rainbow 的哈希值来自客户端 APK 的 IL2CPP metadata（`TABLE_NAME` 常量、ORM SQL 和记录类构造参数）；**只有客户端 APK/metadata 变了，映射才可能变**。
+- 资源版本（国服 `manifest_ver` / `required_manifest_ver`、台服 `required_res_ver`）与客户端 APK 版本相互独立；日常资源更新但客户端未换包时，不需要重新生成 rainbow（已有映射仍可还原原 schema；新表未覆盖时会保留哈希名并告警）。
+- 典型需要更新的症状：`pcr-data db --update` 或下载数据库后提示缺少 `unit_data`/`unlock_unit_condition` 等必需表/列，或新 DB 中出现大量 `v1_` 哈希表。可先用 `python -m pcr_data rainbow check` 查看当前生效映射与未还原表/列数量。
+- 仅靠资源解包/数据库文件不能反推映射：解密 masterdata 得到的仍是哈希化 SQLite，且换包后哈希会整体变化；映射必须来自客户端代码/metadata（或使用别人已还原好的映射/数据库）。
+
+### 方式一：从客户端 APK 本地生成（推荐）
+
+生成器只解析 APK/ZIP 内的 `global-metadata.dat`（纯标准库，不执行 APK、不需要 capstone/libil2cpp），几秒即可完成：
+
+```bash
+# pcr-data >= 0.8.0 内置命令：生成到当前区服用户数据目录并原子安装
+# 默认 CN -> <data_dir>/rainbow.json；TW -> <data_dir>/tw/rainbow.json
+python -m pcr_data --region cn rainbow generate /path/to/gzlj_12.6.1.apk
+python -m pcr_data --region tw rainbow generate /path/to/PrincessConnect_6.0.1.apks
+
+# 只生成/自定义输出路径
+python -m pcr_data --region cn rainbow generate /path/to/client.apk -o /tmp/rainbow.json
+
+# 安装外部下载的映射（校验结构 + 必需表覆盖后原子安装）
+python -m pcr_data --region cn rainbow install /tmp/rainbow.json
+python -m pcr_data --region tw rainbow install /tmp/rainbow_tw.json
+
+# 检查当前生效映射来源、表/字段数、必需表覆盖与本地 DB 中未还原名称
+python -m pcr_data --region cn rainbow check
+python -m pcr_data --region tw rainbow check
+```
+
+- `--region` 必须与 APK 区服一致（国服/台服用不同的表名别名，特别是 `MasterExUniqueEquipment1` 的修正）。
+- 目标已存在时会先备份为 `<目标>.bak`（如 `~/.pcr_data/rainbow.json.bak`），写入失败不会覆盖旧文件；可用 `rainbow install <目标>.bak` 回滚。
+- 生成/安装后还需要让 `pcr-data` 用新映射下载并还原新数据库：国服执行 `python -m pcr_data db --update`；台服没有公开维护公告接口，需要显式指定版本 `python -m pcr_data --region tw db --version 00620030`。**替换 rainbow 不会自动重写已经还原好的旧 DB**。
+- 默认目标已按区服分开；若设置了 `PCR_DATA_RAINBOW`，它优先于用户数据目录文件，`rainbow check` 会显示实际生效来源。替换后建议重新启动已运行的 bot/服务（进程启动后才新建的用户映射不会被已创建的 `DataSettings` 重新读取）；也可以在外部终端用同一 venv 先生成再运行 `db --version`，bot 下一次查询会自动选用新 DB，无需重启。
+
+**不升级 pcr-data 的独立脚本（适合旧版本用户）：**
+
+[lib/pcr_data/rainbow.py](https://raw.githubusercontent.com/cofedream/pcr-data/main/lib/pcr_data/rainbow.py) 是单文件、纯标准库脚本，可直接下载运行（把 `rainbow.py` 放到任意目录即可，无需安装或升级 `pcr-data`）：
+
+```powershell
+# Windows PowerShell 示例：生成到现有用户数据目录
+python .\rainbow.py .\gzlj_12.6.1.apk --region cn -o "$env:USERPROFILE\.pcr_data\rainbow.json"
+python .\rainbow.py .\PrincessConnect_6.0.1.apks --region tw -o "$env:USERPROFILE\.pcr_data\tw\rainbow.json"
+
+# 然后让现有 pcr-data 更新数据库（国服；台服用 --version）
+python -m pcr_data db --update
+python -m pcr_data --region tw db --version 00620030
+```
+
+克隆了仓库时也可以用 `python tools/decode_rainbow.py <apk> --region cn|tw -o <path>`（与包内实现保持同一份逻辑，默认写入仓库自带映射文件，便于维护者回归）。如已有旧版 bot 进程在运行，建议在外部终端完成上述生成和 `db --version`/`db --update`，或重启 bot。
+
+当前解析支持 IL2CPP metadata **v31**（国服 12.6.1 / 台服 6.0.1 均为此格式）；未来客户端升级到其他 metadata 版本或加密时会明确报错，不会写入半成品。生成器仅读取 ZIP 成员，不执行 APK 代码；`rainbow check` 对本地 DB 只做只读检查。
+
+### 方式二：每日自动检测并更新独立分支 `rainbow-auto`
+
+仓库内置 [.github/workflows/rainbow-auto.yml](.github/workflows/rainbow-auto.yml)：
+
+- **每日定时**（每天 `23 8 * * *` UTC，即 16:23 北京时间）检查国服客户端版本；也支持 Actions 页面 **Run workflow** 手动触发（`regions`、`apk_url`、`force`、`dry_run`、`max_download_mb`）。
+- 国服流程：官方 `gameinfo` 接口（`line1-h5-pc-api.biligame.com/game/detail/gameinfo?game_base_id=102216`）检测 APK 链接/版本 → 失败回退官网 `pcr.config.js`；与上次 state 比较，未变化只花约 5KB 请求。变化时通过官方 CDN 的 HTTP Range **只读取 APK 中 metadata 相关字节（约 13MB）**，再用 metadata sha256 判断是否真的需要重新生成；不下载 1.9GB 整包（不支持 Range 时才回退整包下载，默认上限 400MB）。
+- 生成结果只提交到独立分支 **`rainbow-auto`**：`lib/pcr_data/data/rainbow.json`、`rainbow_tw.json` 和根目录 `rainbow-state.json`（来源、版本、metadata sha、表/字段数、时间）。**不自动合并 main、不打 tag、不发 release、不修改 CHANGELOG**；失败时保留 Actions artifact，并创建/更新单个 open issue。
+- 首次运行会自动从 `main` 创建 `rainbow-auto` 分支；因为 GitHub `schedule` 只运行默认分支上的工作流，**需要先把包含该 workflow 的提交合并到默认分支 main**。如果仓库的 Actions 令牌权限/分支保护阻止推送，需要配置可写权限或使用 PAT（届时按失败 issue 排查）。
+- 台服官网只提供 Google Play 链接，没有官方 APK 直链，所以定时任务默认只处理 `cn`；台服请用 **Run workflow** 设置 `regions=tw` 并填入 `apk_url`（APK/XAPK/APKS 或 `global-metadata.dat` 的 https 直链），或在本地执行 `rainbow generate`。
+- `schedule` 是 best-effort（高负载可能延迟/丢弃，公共仓库长时间无活动可能被禁用）；需要即时更新时用 `workflow_dispatch`。`apk_url` 会记录到 state，请勿在 URL 中放敏感凭据。
+
+`rainbow-auto` 分支首次成功运行后，可直接消费 raw 文件（无需安装新版 pcr-data）：
+
+```text
+https://raw.githubusercontent.com/cofedream/pcr-data/rainbow-auto/lib/pcr_data/data/rainbow.json
+https://raw.githubusercontent.com/cofedream/pcr-data/rainbow-auto/lib/pcr_data/data/rainbow_tw.json
+https://raw.githubusercontent.com/cofedream/pcr-data/rainbow-auto/rainbow-state.json
+```
+
+下载后分别放到 `~/.pcr_data/rainbow.json`（CN）或 `~/.pcr_data/tw/rainbow.json`（TW），再按上面的 `db --update` / `db --version` 更新数据库即可；`rainbow check` 可确认已生效（来源显示为“用户数据目录”）。若担心 raw CDN 缓存，可先看 `rainbow-state.json` 中的 metadata sha/版本，或使用带 commit SHA 的 URL。
+
+### 当前限制
+
+- 生成器依赖客户端 metadata 中“SELECT 投影列顺序 == 记录类构造函数非 `IsNull` 参数顺序”的生成代码结构；已在国服 12.6.1（982 表/10768 字段）与台服 6.0.1（993 表/10903 字段）上验证逐字段一致。若未来出现多个等长构造函数/投影，生成器会明确失败而不是静默错配。
+- 不支持加密或非 v31 的 metadata；遇到新格式需要更新生成器/包。
+- 现有旧版本数据库可继续使用；只有下载/还原新版本 DB 时才会使用当前生效的 rainbow。
 
 ## 库 API
 
@@ -286,7 +382,7 @@ icon = await service.get_unit_icon(100101, 3)
 
 - **数据库校验**：`verify_database` 依次检查文件存在与大小、`SQLite format 3\0` 文件头、只读连接 `PRAGMA quick_check == ok`、上述接口依赖的表和关键列齐全、版本号可确定（国服为 12 位数字；台服传 `region="tw"` 时为 8 位，如 `00620001`）；任一失败抛 `DatabaseError`。`database_path(db_dir, version, *, region="cn")` 会按区服生成文件名。`ensure_database(verify=True)` 下载时会校验资源 md5（`AssetClient.download`）、写临时文件并 `fsync`、还原表名、校验通过后原子改名为 `{version}.db`（台服为 8 位补零文件名）；本地缓存校验失败会保留原文件并重新下载，下载失败不会破坏已有缓存，旧版本文件保留。
 - **版本来源差异**：国服 `latest_manifest_version()` / `check_database_update()` 默认读维护公告接口的 `manifest_ver`（客户端当前应拉取的清单版本）；传 `required=True`（或调用 `latest_required_manifest_version()`）读 `required_manifest_ver`（强制更新要求的最低版本，与 `wbero/autopcr-db-builder` 一致）。更新窗口期两者可能不同。若维护公告接口因客户端版本过期拒绝请求（`result_code 204 / status 3`），客户端会自动从响应 `data_headers.store_url` 解析最新客户端版本、更新 `APP-VER` 后重试一次。台服没有公开维护公告接口，返回 `DataSettings.resource_version`（APK 内置/配置兜底，默认 `00620001`），`required=True` 与之相同。
-- **rainbow 映射与数据库版本耦合**：`rainbow.json` 是游戏 masterdata 表名/列名的哈希映射，游戏大版本更新可能整体更换哈希方案（例如国服 `202612111840` → `202612301359`），此时必须同步更新内置映射（或通过 `PCR_DATA_RAINBOW` 指定自定义映射），否则数据库还原/校验会失败；`APP-VER` 的自动纠错不能替代映射更新。
+- **rainbow 映射与数据库版本耦合**：`rainbow.json` 是游戏 masterdata 表名/列名的哈希映射，游戏大版本更新可能整体更换哈希方案（例如国服 `202612111840` → `202612301359`），此时必须同步更新映射（可用本仓库 `rainbow generate` 从客户端 APK 自主生成，或通过 `PCR_DATA_RAINBOW` 指定自定义映射），否则数据库还原/校验会失败；`APP-VER` 的自动纠错不能替代映射更新。
 - **角色事实**：`read_unit_facts` 默认返回 `unit_data` 中 `100000 <= unit_id <= 99999999` 的全部行；传 `base_form_only=True` 时只保留 `unit_id % 100 == 1` 的基础形态。`damage_type` 仅由 `atk_type` 1/2 派生为 `PHYSICAL`/`MAGIC`；`search_area_width` 仅数值类型且 0..5000 时有效；空名称保留，不合并同名 `character_id`。
 - **黎明界 EX**：`region = quest_id // 100000 - 7700`；默认返回全部区域，`regions` 可传入需要保留的区域集合。EX 依赖的三张源表缺失或为空时抛 `DatabaseError`，表中有数据但没有匹配记录时返回空列表；一行对应一个 `(quest_id, enemy_id)` 命中，名称归一化/归组/多敌剔除由调用方完成。
 - **黎明界区域 BOSS**：只读取 `labyrinth_quest_data.quest_type=3` 的关卡，以波次中 `enemy_id == wave_group_id` 的敌人为 BOSS，`unit_id` 与名称取自 `labyrinth_enemy_parameter`。同一 BOSS 的后续轮转合并为一条，`ordinal` 为同区域首次出现顺序（当前区域 3/5 各 5 个，为 1..5）；`areas` 可只返回指定区域。三张源表缺失或为空、无法解析区域/轮转序号、或同一区域轮转序列前后不一致时抛 `DatabaseError`。
@@ -472,14 +568,14 @@ PCR_DATA_FUNCTIONAL=1 pytest -m functional -q
 
 1. 更新 `pyproject.toml` 的版本号（遵循 SemVer：破坏性改动升 minor、修复升 patch，0.x 阶段 minor 也可能不兼容），更新 `CHANGELOG.md`；
 2. `pytest -q` 与 `PCR_DATA_FUNCTIONAL=1 pytest -m functional -q` 通过；
-3. 提交并打 annotated tag：`git tag -a v0.7.1 -m "pcr-data 0.7.1"`；
+3. 提交并打 annotated tag：`git tag -a v0.8.0 -m "pcr-data 0.8.0"`；
 4. 推送 `main` 和 tag：`git push origin main --follow-tags`；
-5. 消费方按 tag 安装：`pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.7.1"`。
+5. 消费方按 tag 安装：`pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.8.0"`。
 
 其他项目依赖本仓库时，**用仓库地址 + 版本 tag，不要用相对路径或 `@main`**：
 
 ```text
-pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.7.1
+pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.8.0
 ```
 
 本地开发需要改 pcr-data 时，再在目标项目的 venv 里用 `pip install -e /path/to/pcr-data` 覆盖；不要把 `-e ../pcr-data` 写进提交的依赖文件。
