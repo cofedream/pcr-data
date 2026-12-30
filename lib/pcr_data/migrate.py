@@ -22,6 +22,7 @@ from .assets import load_compact_cache
 from .database import parse_database_version
 from .errors import DataError, DatabaseError
 from .recognizer import UnitCell, UnitRecognizer
+from .regions import REGION_CN
 from .settings import DataSettings
 
 
@@ -100,13 +101,21 @@ def _check_sqlite(path: Path) -> None:
 def migrate_autopcr_cache(
     settings: DataSettings, source_dir: Union[str, Path]
 ) -> MigrationSummary:
-    """把 autopcr 缓存合并到 ``settings.data_dir``。
+    """把国服 autopcr 缓存合并到 ``settings.data_dir``。
 
     仅复制目标缺少的数据库、清单和图片；识别模板会转换类路径后按 key 合并，
     目标已有的模板优先保留。
+
+    台服 autopcr 分支的缓存布局（``cache/db/tw/...``）与国服不同，本函数
+    暂不支持，传入台服设置会抛 :class:`DataError`。
     """
+    if settings.region != REGION_CN:
+        raise DataError(
+            "自动迁移目前仅支持国服 autopcr 缓存布局；"
+            "台服请直接使用 download 让 pcr-data 自行下载。"
+        )
     source = _resolve_source(source_dir)
-    summary = MigrationSummary(source=str(source), target=str(settings.data_dir))
+    summary = MigrationSummary(source=str(source), target=str(settings.region_dir))
     for directory in (
         settings.db_dir,
         settings.manifest_dir,
@@ -193,7 +202,7 @@ def migrate_autopcr_cache(
         summary.recognizer_total = len(target_templates)
 
     logger.info(
-        f"migrated autopcr cache {source} -> {settings.data_dir}: "
+        f"migrated autopcr cache {source} -> {settings.region_dir}: "
         f"db={summary.db_copied}, manifests={summary.manifest_copied}, "
         f"images={summary.image_copied}, recognizer+{summary.recognizer_added}"
     )

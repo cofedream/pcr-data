@@ -20,6 +20,7 @@ from loguru import logger
 
 from .assets import AssetClient
 from .errors import AssetError, DatabaseError
+from .regions import REGION_CN, RegionError, get_region_config
 from .settings import DataSettings
 
 # rainbow 表项中指向真实表名的特殊键
@@ -188,28 +189,37 @@ def latest_cached_version(db_dir: str | os.PathLike[str]) -> Optional[int]:
     return cached[-1][0] if cached else None
 
 
-def database_path(db_dir: str | os.PathLike[str], version: int) -> Path:
-    return Path(db_dir) / f"{int(version)}.db"
+def database_path(
+    db_dir: str | os.PathLike[str],
+    version: int | str,
+    *,
+    region: str = REGION_CN,
+) -> Path:
+    """数据库文件路径；台服版本号会补足 8 位前导零。"""
+    config = get_region_config(region)
+    return Path(db_dir) / f"{config.format_version(version)}.db"
 
 
 def _resolve_database_version(
-    path: Path, version: Optional[int] = None
+    path: Path,
+    version: Optional[int | str] = None,
+    *,
+    region: str = REGION_CN,
 ) -> int:
-    """确定 12 位数据库版本号（显式参数优先，否则取文件名）。"""
+    """确定该区服的数据库版本号（显式参数优先，否则取文件名）。"""
+    config = get_region_config(region)
     if version is not None:
         try:
-            value = int(version)
-        except (TypeError, ValueError) as exc:
+            return config.validate_explicit_version(version)
+        except RegionError as exc:
             raise DatabaseError(f"无效的数据库版本号：{version!r}") from exc
-        if len(str(value)) != 12 or value <= 0:
-            raise DatabaseError(f"数据库版本号应为 12 位数字：{version!r}")
-        return value
-    parsed = parse_database_version(path)
-    if parsed is None or len(str(parsed)) != 12:
+    try:
+        return config.parse_filename_version(Path(path).stem)
+    except RegionError as exc:
         raise DatabaseError(
-            f"无法从文件名确定 12 位数据库版本号：{path.name}"
-        )
-    return parsed
+            f"无法从文件名确定 {config.version_digits} 位数据库版本号："
+            f"{Path(path).name}"
+        ) from exc
 
 
 def _sha256_file(path: Path) -> str:
@@ -262,11 +272,16 @@ def _sha256_or_error(path: Path) -> str:
 
 
 def read_database_info(
-    path: str | os.PathLike[str], *, version: Optional[int] = None
+    path: str | os.PathLike[str],
+    *,
+    version: Optional[int | str] = None,
+    region: str = REGION_CN,
 ) -> DatabaseInfo:
     """轻量读取数据库版本、大小与 SHA-256（不做 full/quick_check）。"""
     file_path, size_bytes = _open_database_file(path)
-    resolved_version = _resolve_database_version(file_path, version)
+    resolved_version = _resolve_database_version(
+        file_path, version, region=region
+    )
     return DatabaseInfo(
         version=resolved_version,
         path=file_path,
@@ -280,13 +295,19 @@ def verify_database(
     *,
     min_size: int = DEFAULT_MIN_DB_SIZE,
     max_size: int = DEFAULT_MAX_DB_SIZE,
-    version: Optional[int] = None,
+    version: Optional[int | str] = None,
+    region: str = REGION_CN,
 ) -> DatabaseInfo:
-    """校验本地 SQLite 数据库完整性、大小、版本号与必需的还原后表结构。"""
+    """校验本地 SQLite 数据库完整性、大小、版本号与必需的还原后表结构。
+
+    ``region="tw"`` 时按台服 8 位资源版本号（如 ``00620001``）校验。
+    """
     file_path, size_bytes = _open_database_file(
         path, min_size=min_size, max_size=max_size
     )
-    resolved_version = _resolve_database_version(file_path, version)
+    resolved_version = _resolve_database_version(
+        file_path, version, region=region
+    )
 
     connection: Optional[sqlite3.Connection] = None
     try:
@@ -641,12 +662,16 @@ class DatabaseManager:
         if version is None:
             version = await self.assets.latest_manifest_version()
 
-        version = int(version)
-        path = database_path(self.settings.db_dir, version)
+        version = self.settings.coerce_version(version)
+        path = database_path(
+            self.settings.db_dir, version, region=self.settings.region
+        )
         needs_download = not path.is_file()
         if path.is_file() and verify:
             try:
-                verify_database(path, version=version)
+                verify_database(
+                    path, version=version, region=self.settings.region
+                )
             except DatabaseError as exc:
                 logger.warning(
                     f"cached database version {version} is invalid, "
@@ -681,7 +706,9 @@ class DatabaseManager:
                 os.fsync(fp.fileno())
             unhash_database(tmp_path, self.settings.rainbow_path)
             if verify:
-                verify_database(tmp_path, version=version)
+                verify_database(
+                    tmp_path, version=version, region=self.settings.region
+                )
             os.replace(tmp_path, path)
             logger.info(f"database version {version} updated -> {path}")
         except Exception as exc:

@@ -36,11 +36,13 @@ class FakeHttpClient:
         self.routes = routes or {}
         self.post_payload = post_payload
         self.get_calls = []
+        self.get_kwargs = []
         self.post_calls = []
         self.closed = False
 
     async def get(self, url, **kwargs):
         self.get_calls.append(url)
+        self.get_kwargs.append(kwargs)
         value = self.routes.get(url)
         if callable(value):
             value = value(url)
@@ -295,6 +297,126 @@ class AssetClientTests(unittest.IsolatedAsyncioTestCase):
         client = AssetClient(self.settings, http_client=http)
         await client.close()
         self.assertFalse(http.closed)
+
+
+class TaiwanAssetClientTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        self.settings = DataSettings.load(self.tmpdir.name, region="tw")
+
+    async def test_latest_version_uses_configured_fallback_without_network(self):
+        http = FakeHttpClient()
+        client = AssetClient(self.settings, http_client=http)
+        self.assertEqual(await client.latest_manifest_version(), 620001)
+        self.assertEqual(
+            await client.latest_manifest_version(required=True), 620001
+        )
+        self.assertEqual(http.post_calls, [])
+
+        overridden = AssetClient(
+            DataSettings.load(
+                self.tmpdir.name, region="tw", resource_version="00700000"
+            ),
+            http_client=FakeHttpClient(),
+        )
+        self.assertEqual(await overridden.latest_manifest_version(), 700000)
+
+    async def test_tw_manifest_and_pool_urls(self):
+        base = "https://img-pc.so-net.tw/dl/Resources/00620001/Jpn/AssetBundles/Android/"
+        content_md5 = hashlib.md5(b"payload").hexdigest()
+        root_text = "manifest/masterdata2_assetmanifest,aaa,bbb,every,1,\n"
+        sub_text = (
+            f"a/masterdata_master.unity3d,{content_md5},deadbeef,tutorial0,7,\n"
+        )
+        pool_url = "https://img-pc.so-net.tw/dl/pool/AssetBundles/de/deadbeef"
+        http = FakeHttpClient(
+            routes={
+                base + "manifest/manifest_assetmanifest": FakeResponse(
+                    text=root_text
+                ),
+                base + "manifest/masterdata2_assetmanifest": FakeResponse(
+                    text=sub_text
+                ),
+                pool_url: FakeResponse(content=b"payload"),
+            }
+        )
+        client = AssetClient(self.settings, http_client=http)
+        self.assertEqual(
+            client.manifest_urlroot(620001),
+            base,
+        )
+        await client.init(620001)
+        self.assertEqual(client.ver, 620001)
+        self.assertEqual(
+            client.registries["a/masterdata_master.unity3d"],
+            ("deadbeef", "AssetBundles/Android"),
+        )
+        self.assertEqual(
+            client.content_md5s["a/masterdata_master.unity3d"], content_md5
+        )
+        cache = self.settings.manifest_dir / "00620001.compact.msgpack"
+        self.assertTrue(cache.is_file())
+        self.assertEqual(load_compact_cache(cache, 620001), client.registries)
+
+        self.assertEqual(await client.download("a/masterdata_master.unity3d"), b"payload")
+        self.assertIn(pool_url, http.get_calls)
+        download_kwargs = http.get_kwargs[http.get_calls.index(pool_url)]
+        self.assertEqual(
+            download_kwargs["headers"]["X-Unity-Version"], "6000.0.75f1"
+        )
+
+        reloaded = AssetClient(self.settings, http_client=FakeHttpClient())
+        await reloaded.ensure_loaded(620001)
+        self.assertEqual(
+            reloaded.content_md5s["a/masterdata_master.unity3d"], content_md5
+        )
+
+    async def test_tw_manifest_rejects_bad_line(self):
+        base = "https://img-pc.so-net.tw/dl/Resources/00620001/Jpn/AssetBundles/Android/"
+        http = FakeHttpClient(
+            routes={
+                base + "manifest/manifest_assetmanifest": FakeResponse(
+                    text="bad,line\n"
+                )
+            }
+        )
+        client = AssetClient(self.settings, http_client=http)
+        with self.assertRaises(AssetError):
+            await client.ensure_loaded(620001)
+
+    async def test_extract_database_skips_non_script_objects(self):
+        class FakeTextAsset:
+            m_Script = memoryview(b"SQLite format 3\x00rest")
+
+        class FakeBundleObject:
+            def read(self):
+                return object()
+
+        class FakeTextObject:
+            def read(self):
+                return FakeTextAsset()
+
+        class FakeEnvironment:
+            objects = [FakeBundleObject(), FakeTextObject()]
+
+        class FakeUnityPy:
+            @staticmethod
+            def load(data):
+                return FakeEnvironment()
+
+        client = AssetClient(self.settings, http_client=FakeHttpClient())
+        with (
+            patch.object(
+                AssetClient,
+                "_unitypy",
+                staticmethod(lambda: (FakeUnityPy, object())),
+            ),
+            patch.object(client, "download", AsyncMock(return_value=b"db")),
+        ):
+            self.assertEqual(
+                await client.extract_database(), b"SQLite format 3\x00rest"
+            )
 
 
 if __name__ == "__main__":

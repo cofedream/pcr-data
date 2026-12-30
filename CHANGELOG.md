@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.0
+
+- 新增台服（`region="tw"`）资源下载支持：`DataSettings.load(..., region="tw", resource_version=...)`、环境变量 `PCR_DATA_REGION` / `PCR_DATA_RESOURCE_VERSION` 与 CLI 全局 `--region {cn,tw}`。
+- 台服资源链路：清单根路径 `https://img-pc.so-net.tw/dl/Resources/{版本:08d}/Jpn/AssetBundles/Android/`，pool `https://img-pc.so-net.tw/dl/pool/AssetBundles/{xxhash[:2]}/{xxhash}`（不带 category）；`AssetClient` 自动按区服生成 URL、请求头与 Unity fallback 版本（台服 6.0.1 为 `6000.0.75f1`）。
+- 台服资源版本沿用 8 位字符串（如 `00620001`）：内部仍以整数保存，台服统一补零；`database_path(..., region="tw")`、`verify_database(..., region="tw")`、`read_database_info(..., region="tw")` 支持 8 位版本校验，国服 12 位规则不变。
+- 台服使用独立数据目录 `data_dir/tw/` 与包内 `rainbow_tw.json`（993 张表映射）；`DatabaseManager` / `DataService` 下载、还原并校验台服 masterdata，`DataSettings.resource_version` 提供资源版本兜底（默认 `00620001`）。
+- `extract_database()` 改为遍历 Unity 对象并按 SQLite 文件头选择 `master` TextAsset，兼容台服 bundle 中 TextAsset 不在首位的结构。
+- `DownloadSummary` 新增 `db_version_text`；`status_text` 显示区服与按区服格式化的版本；台服状态/缓存目录与国服隔离；`migrate` 明确仅支持国服 autopcr 缓存布局。
+- 补充台服设置、清单/pool URL、版本校验、数据库下载还原、CLI 与 runtime 隔离测试。
+
 ## 0.6.0
 
 - 新增角色 UB 时长 API：`UbDuration`、`UbDurationManager`、`DataService.get_unit_ub_durations(unit_id=None, *, ub_kind=None, version=None, refresh=False)` 与 `DataService.get_unit_ub_duration(unit_id, *, ub_kind="normal", variant=0, version=None, refresh=False)`，以及 CLI `ub-duration`。

@@ -41,14 +41,17 @@ def configure_service(settings: Optional[DataSettings] = None) -> DataService:
         _service = DataService(settings or DataSettings.load())
         return _service
 
-    if settings is not None and not _same_path(
-        _service.settings.data_dir, settings.data_dir
+    if settings is not None and (
+        not _same_path(_service.settings.data_dir, settings.data_dir)
+        or _service.settings.region != settings.region
     ):
         raise RuntimeError(
-            "pcr-data 已经用另一个数据目录初始化，不能再切换：\n"
-            f"  已初始化：{_service.settings.data_dir}\n"
-            f"  本次传入：{settings.data_dir}\n"
-            "请统一设置 PCR_DATA_DIR，并确保各个插件不要在 import 阶段就调用 get_service()。"
+            "pcr-data 已经用另一个数据目录或区服初始化，不能再切换：\n"
+            f"  已初始化：{_service.settings.region} @ "
+            f"{_service.settings.region_dir}\n"
+            f"  本次传入：{settings.region} @ {settings.region_dir}\n"
+            "请统一设置 PCR_DATA_DIR / PCR_DATA_REGION，并确保各个插件不要在 "
+            "import 阶段就调用 get_service()。"
         )
     return _service
 

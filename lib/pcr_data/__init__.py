@@ -75,6 +75,13 @@ from .labyrinth import (
 )
 from .migrate import MigrationSummary, migrate_autopcr_cache
 from .recognizer import UnitCell, UnitRecognizer
+from .regions import (
+    REGION_CN,
+    REGION_TW,
+    RegionConfig,
+    RegionError,
+    get_region_config,
+)
 from .runtime import (
     close_service,
     configure_service,
@@ -123,6 +130,10 @@ __all__ = [
     "LabyrinthRelic",
     "LabyrinthUnit",
     "MigrationSummary",
+    "REGION_CN",
+    "REGION_TW",
+    "RegionConfig",
+    "RegionError",
     "SpineError",
     "TalentSkillNode",
     "TeamSkillNode",
@@ -137,6 +148,7 @@ __all__ = [
     "configure_service",
     "database_path",
     "get_ready_service",
+    "get_region_config",
     "get_service",
     "has_service",
     "latest_cached_version",

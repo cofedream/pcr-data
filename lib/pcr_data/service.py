@@ -101,6 +101,7 @@ class DownloadSummary:
     """一次完整资源下载的结果统计。"""
 
     db_version: Optional[int] = None
+    db_version_text: Optional[str] = None
     unit_count: int = 0
     unit_icon_count: int = 0
     unit_failures: int = 0
@@ -110,8 +111,9 @@ class DownloadSummary:
     recognizer_templates: int = 0
 
     def text(self) -> str:
+        version = self.db_version_text or self.db_version or "未知"
         return (
-            f"数据库版本：{self.db_version or '未知'}\n"
+            f"数据库版本：{version}\n"
             f"角色图标：{self.unit_icon_count}/{self.unit_count * 3} 张"
             f"（失败 {self.unit_failures}）\n"
             f"Ex装备图标：{self.ex_equip_icon_count}/{self.ex_equip_count} 张"
@@ -226,18 +228,25 @@ class DataService:
             if not cached:
                 return None
             version = cached[-1][0]
-        path = database_path(self.settings.db_dir, int(version))
+        path = database_path(
+            self.settings.db_dir, int(version), region=self.settings.region
+        )
         if not path.is_file():
             return None
-        return read_database_info(path, version=int(version))
+        return read_database_info(
+            path, version=int(version), region=self.settings.region
+        )
 
     async def check_database_update(
         self, *, required: bool = False
     ) -> DatabaseUpdateInfo:
         """查询线上最新版本并与本地最新已校验版本比较，不下载数据库。
 
-        ``required=True`` 时使用维护公告接口的 ``required_manifest_ver``
+        国服：``required=True`` 时使用维护公告接口的 ``required_manifest_ver``
         （与 autopcr-db-builder 一致），默认使用 ``manifest_ver``。
+        台服：使用 ``DataSettings.resource_version``（APK 内置/配置的兜底
+        版本），不发起登录请求。两个区服返回的版本号均为内部整数，台服可用
+        :meth:`DataSettings.format_version` 显示为 8 位字符串。
         网络失败抛 :class:`AssetError`。
         """
         if required:
@@ -249,7 +258,9 @@ class DataService:
         local_version: Optional[int] = None
         for version, path in reversed(list_cached_databases(self.settings.db_dir)):
             try:
-                verify_database(path, version=version)
+                verify_database(
+                    path, version=version, region=self.settings.region
+                )
             except DatabaseError as exc:
                 logger.warning(
                     f"ignore invalid local database version {version}: {exc}"
@@ -275,7 +286,7 @@ class DataService:
                 version = latest_cached_version(self.settings.db_dir)
             if version is None:
                 version = await self.assets.latest_manifest_version()
-        version = int(version)
+        version = self.settings.coerce_version(version)
         self.assets.set_version(version)
         await self.assets.ensure_loaded(version)
         return version
@@ -531,7 +542,14 @@ class DataService:
         """
         await self.init()
         db_path = await self.ensure_database()
-        summary = DownloadSummary(db_version=self.database.ver)
+        summary = DownloadSummary(
+            db_version=self.database.ver,
+            db_version_text=(
+                self.settings.format_version(self.database.ver)
+                if self.database.ver is not None
+                else None
+            ),
+        )
 
         unit_ids = read_unlock_unit_ids(db_path)
         summary.unit_count = len(unit_ids)
@@ -588,6 +606,8 @@ class DataService:
         databases = list_cached_databases(self.settings.db_dir)
         return {
             "data_dir": str(self.settings.data_dir),
+            "region": self.settings.region,
+            "region_dir": str(self.settings.region_dir),
             "db_version": self.database.ver,
             "databases": [version for version, _ in databases],
             "manifests": sorted(manifest_versions),
@@ -598,14 +618,19 @@ class DataService:
 
     def status_text(self) -> str:
         status = self.status()
+        format_version = self.settings.format_version
         db_text = "未下载"
         if status["databases"]:
-            db_text = "、".join(str(v) for v in status["databases"])
+            db_text = "、".join(format_version(v) for v in status["databases"])
         current_db = status["db_version"] or (
             status["databases"][-1] if status["databases"] else "未下载"
         )
+        if status["db_version"] is not None or status["databases"]:
+            current_db = format_version(current_db)
+        else:
+            current_db = "未下载"
         manifest_text = (
-            "、".join(str(v) for v in status["manifests"])
+            "、".join(format_version(v) for v in status["manifests"])
             if status["manifests"]
             else "无"
         )
@@ -615,7 +640,9 @@ class DataService:
             else "无"
         )
         return (
-            f"数据目录：{status['data_dir']}\n"
+            f"区服：{self.settings.region_config.label}"
+            f"（{self.settings.region}）\n"
+            f"数据目录：{status['region_dir']}\n"
             f"数据库版本：{current_db}\n"
             f"本地数据库：{db_text}\n"
             f"本地清单：{manifest_text}\n"

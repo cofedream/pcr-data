@@ -124,6 +124,17 @@ class DatabaseVerifyTests(unittest.TestCase):
             with self.assertRaises(DatabaseError):
                 verify_database(path)
 
+    def test_tw_eight_digit_version(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = make_valid_db(Path(tmpdir) / "00620001.db")
+            info = verify_database(path, region="tw")
+            self.assertEqual(info.version, 620001)
+            self.assertEqual(read_database_info(path, region="tw").version, 620001)
+            with self.assertRaises(DatabaseError):
+                verify_database(path)
+            with self.assertRaises(DatabaseError):
+                verify_database(path, region="tw", version=123456789)
+
 
 class FakeAssets:
     def __init__(self, latest=202612111840, db_bytes=b"", required=None):
@@ -268,6 +279,26 @@ class DatabaseServiceInfoTests(unittest.IsolatedAsyncioTestCase):
             service = DataService(settings, assets=FailingAssets())
             with self.assertRaises(AssetError):
                 await service.check_database_update()
+            await service.close()
+
+    async def test_tw_service_info_and_update_check(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings = DataSettings.load(tmpdir, region="tw")
+            path = make_valid_db(
+                database_path(settings.db_dir, 620001, region="tw")
+            )
+            assets = FakeAssets(latest=620001)
+            service = DataService(settings, assets=assets)
+            await service.init()
+
+            info = service.get_database_info()
+            self.assertEqual(info.version, 620001)
+            self.assertEqual(info.path, path)
+            update = await service.check_database_update()
+            self.assertEqual(update.local_version, 620001)
+            self.assertEqual(update.latest_version, 620001)
+            self.assertFalse(update.update_available)
+            self.assertIn("00620001", service.status_text())
             await service.close()
 
 

@@ -152,6 +152,15 @@ class MigrateTests(unittest.TestCase):
         with self.assertRaises(DataError):
             migrate_autopcr_cache(self.settings, "/nonexistent/autopcr/cache")
 
+    def test_tw_region_migration_is_rejected(self):
+        from pcr_data import DataError
+
+        tw_settings = DataSettings.load(
+            Path(self.tmpdir.name) / "target_tw", region="tw"
+        )
+        with self.assertRaises(DataError):
+            migrate_autopcr_cache(tw_settings, self.source)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -47,6 +47,65 @@ class SettingsTests(unittest.TestCase):
                 settings = DataSettings.load(Path(tmpdir) / "data")
             self.assertEqual(settings.rainbow_path, custom)
 
+    def test_tw_region_uses_isolated_directory_and_bundled_rainbow(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            settings = DataSettings.load(root, region="tw")
+            self.assertEqual(settings.region, "tw")
+            self.assertEqual(settings.data_dir, root)
+            self.assertEqual(settings.region_dir, root / "tw")
+            self.assertTrue(settings.region_dir.is_dir())
+            self.assertEqual(settings.db_dir, root / "tw" / "db")
+            self.assertEqual(settings.manifest_dir, root / "tw" / "manifest")
+            self.assertEqual(settings.image_dir, root / "tw" / "image")
+            self.assertEqual(settings.asset_dir, root / "tw" / "asset")
+            self.assertEqual(settings.ub_dir, root / "tw" / "ub")
+            self.assertEqual(
+                settings.recognizer_path, root / "tw" / "unit_recognizer.pkl"
+            )
+            self.assertEqual(settings.rainbow_path.name, "rainbow_tw.json")
+            self.assertTrue(settings.rainbow_path.is_file())
+            self.assertEqual(settings.resource_version, 620001)
+            self.assertEqual(settings.format_version(620001), "00620001")
+
+    def test_tw_user_rainbow_wins_over_bundled(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            tw_dir = root / "tw"
+            tw_dir.mkdir(parents=True)
+            user_rainbow = tw_dir / "rainbow.json"
+            user_rainbow.write_text("{}", encoding="utf-8")
+            settings = DataSettings.load(root, region="tw")
+            self.assertEqual(settings.rainbow_path, user_rainbow)
+
+    def test_region_and_resource_version_env(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "data"
+            with patch.dict(
+                os.environ,
+                {
+                    "PCR_DATA_REGION": "tw",
+                    "PCR_DATA_RESOURCE_VERSION": "00700000",
+                },
+                clear=False,
+            ):
+                settings = DataSettings.load(root)
+            self.assertEqual(settings.region, "tw")
+            self.assertEqual(settings.region_dir, root / "tw")
+            self.assertEqual(settings.resource_version, 700000)
+            self.assertEqual(settings.format_version(700000), "00700000")
+
+    def test_region_and_version_validation(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with self.assertRaises(ValueError):
+                DataSettings.load(tmpdir, region="jp")
+            with self.assertRaises(ValueError):
+                DataSettings.load(tmpdir, region="tw", resource_version="123456789")
+            settings = DataSettings.load(
+                tmpdir, region="tw", resource_version="00620001"
+            )
+            self.assertEqual(settings.resource_version, 620001)
+
 
 if __name__ == "__main__":
     unittest.main()

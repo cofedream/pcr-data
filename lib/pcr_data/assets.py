@@ -19,6 +19,16 @@ import msgpack
 from loguru import logger
 
 from .errors import AssetError
+from .regions import (
+    CN_MAINTENANCE_HEADERS,
+    CN_MAINTENANCE_URL,
+    CN_RES_BASE,
+    DEFAULT_UNITY_VERSION,
+    MANIFEST_CATEGORY,
+    ROOT_MANIFEST,
+    SQLITE_HEADER,
+    get_region_config,
+)
 from .settings import DataSettings
 
 AssetEntry = Tuple[str, str]
@@ -26,41 +36,10 @@ AssetRegistry = Dict[str, AssetEntry]
 ContentHashes = Dict[str, str]
 
 COMPACT_MANIFEST_FORMAT = 1
-MANIFEST_CATEGORY = "AssetBundles/Android"
-ROOT_MANIFEST = "manifest/manifest_assetmanifest"
-RES_BASE = "https://l1-prod-patch-gzlj.bilibiligame.net/client_ob_771"
-MAINTENANCE_URL = (
-    "https://l3-prod-all-gs-gzlj.bilibiligame.net/"
-    "source_ini/get_maintenance_status?format=json"
-)
-DEFAULT_UNITY_VERSION = "6000.0.58f2"
-
-MAINTENANCE_HEADERS = {
-    "Accept-Encoding": "gzip",
-    "User-Agent": "Dalvik/2.1.0 (Linux, U, Android 5.1.1, PCRT00 Build/LMY48Z)",
-    "X-Unity-Version": "2021.3.20f1c1",
-    "APP-VER": "11.7.2",
-    "BATTLE-LOGIC-VERSION": "4",
-    "BUNDLE-VER": "",
-    "DEVICE": "2",
-    "DEVICE-NAME": "OPPO PCRT00",
-    "EXCEL-VER": "1.0.0",
-    "GRAPHICS-DEVICE-NAME": "Adreno (TM) 640",
-    "IP-ADDRESS": "10.0.2.15",
-    "KEYCHAIN": "",
-    "LOCALE": "CN",
-    "PLATFORM-OS-VERSION": (
-        "Android OS 5.1.1 / API-22 (LMY48Z/rel.se.infra.20200612.100533)"
-    ),
-    "REGION-CODE": "",
-    "RES-VER": "10002200",
-    "SHORT-UDID": "0",
-    "RES-KEY": "ab00a0a6dd915a052a2ef7fd649083e5",
-    "PLATFORM": "2",
-    "PLATFORM-ID": "2",
-    "CHANNEL-ID": "1",
-    "DEVICE-ID": "7b1703a5d9b394e24051d7a5d4818f17",
-}
+# 兼容旧代码的国服常量；区服相关逻辑请使用 ``AssetClient.region_config``。
+RES_BASE = CN_RES_BASE
+MAINTENANCE_URL = CN_MAINTENANCE_URL
+MAINTENANCE_HEADERS = CN_MAINTENANCE_HEADERS
 
 
 def validate_registry(raw_assets: Any, ver: int) -> AssetRegistry:
@@ -229,6 +208,10 @@ class AssetClient:
             self._owns_client = True
         return self._http_client
 
+    @property
+    def region_config(self):
+        return get_region_config(self.settings.region)
+
     async def close(self) -> None:
         if self._http_client is not None and self._owns_client:
             await self._http_client.aclose()
@@ -236,24 +219,44 @@ class AssetClient:
 
     @property
     def manifest_base(self) -> str:
-        return f"{RES_BASE}/Manifest"
+        return self.region_config.manifest_base
 
     @property
     def pool_base(self) -> str:
-        return f"{RES_BASE}/pool"
+        return self.region_config.pool_base
+
+    def manifest_urlroot(self, ver: int | str) -> str:
+        """返回该区服、该版本的清单根路径（以 ``/`` 结尾）。"""
+        return self.region_config.manifest_urlroot(ver)
 
     async def latest_manifest_version(self, *, required: bool = False) -> int:
-        """向维护公告接口查询当前最新 manifest 版本号。
+        """获取当前应使用的资源清单版本号。
 
-        默认读取 ``manifest_ver``（客户端当前应拉取的资源清单版本）；
-        ``required=True`` 读取 ``required_manifest_ver``（强制更新要求的最低版本，
-        与 wbero/autopcr-db-builder 的判定一致）。更新窗口期两者可能不同。
+        国服向维护公告接口查询：默认读取 ``manifest_ver``（客户端当前应拉取的
+        资源清单版本）；``required=True`` 读取 ``required_manifest_ver``
+        （强制更新要求的最低版本，与 wbero/autopcr-db-builder 的判定一致）。
+        更新窗口期两者可能不同。
+
+        台服没有对应的公开维护公告接口：权威版本来自登录后 ``game_start``
+        返回的 ``required_res_ver``，本包不实现登录协议，因此返回
+        ``DataSettings.resource_version``（默认取 APK 内置兜底值，可用
+        ``PCR_DATA_RESOURCE_VERSION`` 或 ``DataSettings(resource_version=...)``
+        覆盖）。``required`` 在台服与默认值相同。
         """
+        config = self.region_config
+        if config.maintenance_url is None:
+            if self.settings.resource_version is None:
+                raise AssetError(
+                    f"{config.label}未配置资源版本；请通过 "
+                    "DataSettings(resource_version=...) 或 "
+                    "PCR_DATA_RESOURCE_VERSION 指定"
+                )
+            return int(self.settings.resource_version)
         client = self._get_client()
         try:
             response = await client.post(
-                MAINTENANCE_URL,
-                headers=MAINTENANCE_HEADERS,
+                config.maintenance_url,
+                headers=config.maintenance_headers,
                 json={},
             )
             response.raise_for_status()
@@ -276,14 +279,16 @@ class AssetClient:
 
     # ------------------------------------------------------------ manifest
 
-    def set_version(self, ver: int) -> None:
-        self.ver = int(ver)
+    def set_version(self, ver: int | str) -> None:
+        self.ver = self.settings.coerce_version(ver)
 
-    def _compact_cache_path(self, ver: int) -> Path:
-        return self.settings.manifest_dir / f"{ver}.compact.msgpack"
+    def _compact_cache_path(self, ver: int | str) -> Path:
+        formatted = self.settings.format_version(ver)
+        return self.settings.manifest_dir / f"{formatted}.compact.msgpack"
 
-    def _legacy_cache_path(self, ver: int) -> Path:
-        return self.settings.manifest_dir / f"{ver}.json"
+    def _legacy_cache_path(self, ver: int | str) -> Path:
+        formatted = self.settings.format_version(ver)
+        return self.settings.manifest_dir / f"{formatted}.json"
 
     async def _fetch_manifest(
         self,
@@ -347,7 +352,7 @@ class AssetClient:
     ) -> Tuple[AssetRegistry, ContentHashes]:
         registry: AssetRegistry = {}
         content_md5s: ContentHashes = {}
-        urlroot = f"{self.manifest_base}/{MANIFEST_CATEGORY}/{ver}/"
+        urlroot = self.manifest_urlroot(ver)
         await self._fetch_manifest(
             urlroot,
             ROOT_MANIFEST,
@@ -419,19 +424,23 @@ class AssetClient:
         self._loaded_ver = ver
 
     async def ensure_loaded(self, ver: Optional[int] = None) -> None:
-        target_ver = self.ver if ver is None else int(ver)
+        target_ver = (
+            self.ver if ver is None else self.settings.coerce_version(ver)
+        )
         if target_ver is None:
             raise AssetError("asset manifest version is not set")
 
         if self._loaded_ver == target_ver:
             return
         async with self._manifest_lock:
-            target_ver = self.ver if ver is None else int(ver)
+            target_ver = (
+                self.ver if ver is None else self.settings.coerce_version(ver)
+            )
             if target_ver is None:
                 raise AssetError("asset manifest version is not set")
             await self._ensure_loaded_locked(target_ver)
 
-    async def init(self, ver: int) -> None:
+    async def init(self, ver: int | str) -> None:
         self.set_version(ver)
         await self.ensure_loaded(ver)
 
@@ -447,13 +456,14 @@ class AssetClient:
     async def download(self, url: str) -> bytes:
         """下载清单中的任意资源，例如 ``a/unit_icon_unit_100101.unity3d``。"""
         pool_hash, category = await self.resolve_asset(url)
-        download_url = (
-            f"{self.pool_base}/{category}/{pool_hash[:2]}/{pool_hash}"
-        )
+        download_url = self.region_config.pool_url(pool_hash, category)
         logger.info(f"downloading asset {url} -> {download_url}")
         client = self._get_client()
         try:
-            response = await client.get(download_url)
+            headers = dict(self.region_config.download_headers)
+            response = await client.get(
+                download_url, **({"headers": headers} if headers else {})
+            )
             response.raise_for_status()
             content = response.content
         except Exception as exc:  # noqa: BLE001
@@ -470,14 +480,13 @@ class AssetClient:
 
     # ------------------------------------------------------------ Unity
 
-    @staticmethod
-    def _unitypy():
+    def _unitypy(self):
         try:
             import UnityPy
             from UnityPy.enums import ClassIDType
         except ImportError as exc:  # pragma: no cover - 依赖缺失时的提示
             raise AssetError("解析 Unity 资源需要安装 UnityPy") from exc
-        UnityPy.config.FALLBACK_UNITY_VERSION = DEFAULT_UNITY_VERSION
+        UnityPy.config.FALLBACK_UNITY_VERSION = self.region_config.unity_version
         return UnityPy, ClassIDType
 
     async def extract_database(self) -> bytes:
@@ -486,13 +495,34 @@ class AssetClient:
         data = await self.download("a/masterdata_master.unity3d")
         try:
             environment = UnityPy.load(data)
-            asset = environment.objects[0].read()
-            script = asset.script if hasattr(asset, "script") else asset.m_Script
         except Exception as exc:  # noqa: BLE001
             raise AssetError(f"解析 masterdata 数据库失败：{exc}") from exc
-        if isinstance(script, str):
-            return script.encode("utf-8", "surrogateescape")
-        return bytes(script)
+        # 不同区服/Unity 版本的 bundle 里对象顺序不同：台服 masterdata 包首个
+        # 对象是 AssetBundle，TextAsset 在后；按 SQLite 文件头优先挑真正脚本。
+        fallback_scripts: list[bytes] = []
+        for obj in environment.objects:
+            try:
+                asset = obj.read()
+            except Exception:  # noqa: BLE001 - 跳过非脚本/损坏对象
+                continue
+            script = getattr(asset, "m_Script", None)
+            if script is None:
+                script = getattr(asset, "script", None)
+            if script is None:
+                continue
+            if isinstance(script, str):
+                raw = script.encode("utf-8", "surrogateescape")
+            else:
+                try:
+                    raw = bytes(script)
+                except TypeError:
+                    continue
+            if raw.startswith(SQLITE_HEADER):
+                return raw
+            fallback_scripts.append(raw)
+        if fallback_scripts:
+            return fallback_scripts[0]
+        raise AssetError("解析 masterdata 数据库失败：资源包中没有脚本文本")
 
     async def _extract_texture(self, data: bytes) -> Optional[Any]:
         UnityPy, ClassIDType = self._unitypy()

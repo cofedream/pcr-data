@@ -34,6 +34,13 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="数据目录（默认 PCR_DATA_DIR 或 ~/.pcr_data）",
     )
+    parser.add_argument(
+        "--region",
+        type=str.lower,
+        choices=("cn", "tw"),
+        default=None,
+        help="区服：cn（国服，默认）或 tw（台服）；也可用 PCR_DATA_REGION",
+    )
     sub = parser.add_subparsers(dest="command")
 
     download = sub.add_parser("download", help="下载数据库、图标并生成识别模板")
@@ -138,7 +145,7 @@ def _progress(stage: str, current: int, total: int) -> None:
 
 
 async def _run(args: argparse.Namespace) -> int:
-    settings = DataSettings.load(args.data_dir)
+    settings = DataSettings.load(args.data_dir, region=args.region)
     service = DataService(settings)
     try:
         await service.init()
@@ -163,7 +170,7 @@ async def _run(args: argparse.Namespace) -> int:
             return 0
         if command == "manifest":
             version = await service.ensure_manifest(args.version)
-            print(f"资源清单已就绪：{version}")
+            print(f"资源清单已就绪：{settings.format_version(version)}")
             return 0
         if command == "unit-icon":
             image = await service.get_unit_icon(args.unit_id, args.star)

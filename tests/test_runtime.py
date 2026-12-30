@@ -47,6 +47,12 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RuntimeError):
             configure_service(self.settings("b"))
 
+    async def test_same_data_dir_different_region_is_rejected(self):
+        root = Path(self._tmp.name) / "shared"
+        configure_service(DataSettings.load(root, region="cn"))
+        with self.assertRaises(RuntimeError):
+            configure_service(DataSettings.load(root, region="tw"))
+
     async def test_close_resets_the_singleton(self):
         configure_service(self.settings("a"))
         self.assertTrue(has_service())

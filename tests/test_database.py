@@ -15,7 +15,9 @@ from pcr_data import (
     list_cached_databases,
     read_ex_equipment_ids,
     read_unlock_unit_ids,
+    read_database_info,
     unhash_database,
+    verify_database,
 )
 
 from helpers import prepare_master_database
@@ -182,6 +184,22 @@ class DatabaseHelperTests(unittest.TestCase):
             # 幂等：第二次没有可改的 schema
             self.assertEqual(unhash_database(db_path, rainbow_path), 0)
 
+    def test_tw_database_path_and_verification(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            settings = DataSettings.load(root, region="tw")
+            path = database_path(settings.db_dir, 620001, region="tw")
+            self.assertEqual(path.name, "00620001.db")
+            write_unhashed_db(path)
+            info = verify_database(path, region="tw")
+            self.assertEqual(info.version, 620001)
+            self.assertEqual(read_database_info(path, region="tw").version, 620001)
+            # 默认仍按国服 12 位规则处理
+            with self.assertRaises(DatabaseError):
+                verify_database(path)
+            with self.assertRaises(DatabaseError):
+                verify_database(path, region="tw", version=123456789)
+
 
 class FakeAssets:
     def __init__(self, latest=202601010000, db_bytes=b""):
@@ -282,6 +300,38 @@ class DatabaseManagerTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(Exception):
                 await manager.ensure()
             self.assertFalse(list(settings.db_dir.glob("*.db")))
+            self.assertFalse(list(settings.db_dir.glob("*.tmp")))
+
+    async def test_downloads_tw_database_with_eight_digit_filename(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            source = root / "source.db"
+            write_hashed_db(source)
+            tw_dir = root / "data" / "tw"
+            tw_dir.mkdir(parents=True)
+            (tw_dir / "rainbow.json").write_text(
+                json.dumps(
+                    {
+                        HASHED_TABLE: {
+                            "--table_name": "unlock_unit_condition",
+                            HASHED_COL: "unit_id",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            settings = DataSettings.load(root / "data", region="tw")
+            self.assertEqual(settings.rainbow_path, tw_dir / "rainbow.json")
+            assets = FakeAssets(latest=620001, db_bytes=source.read_bytes())
+            manager = DatabaseManager(settings, assets)
+            path = await manager.ensure(verify=False)
+            self.assertEqual(path, tw_dir / "db" / "00620001.db")
+            self.assertEqual(manager.ver, 620001)
+            self.assertEqual(assets.versions[-1], 620001)
+            self.assertEqual(assets.loaded[-1], 620001)
+            self.assertEqual(read_unlock_unit_ids(path), [100101, 100201])
             self.assertFalse(list(settings.db_dir.glob("*.tmp")))
 
 
