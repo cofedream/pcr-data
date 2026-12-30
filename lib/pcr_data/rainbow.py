@@ -18,6 +18,10 @@
    - 按投影顺序把列哈希映射到 ``snake_case(参数名)``。
 3. 套用上游验证过的表/列别名（国服额外修正 ``MasterExUniqueEquipment1``）。
 
+参考：jajajag/autopcr 的 ``data/decode_rainbow_tw.py``（table_constant / queries /
+snake / 已验证别名）；本实现改为只解析 metadata，不依赖原生库反汇编。
+https://github.com/jajajag/autopcr/blob/main/data/decode_rainbow_tw.py
+
 输出与包内自带的 ``rainbow.json`` / ``rainbow_tw.json`` 结构相同：
 ``{"v1_<hash>": {"<列哈希>": "<列名>", ..., "--table_name": "<表名>"}}``。
 

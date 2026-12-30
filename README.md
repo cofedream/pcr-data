@@ -2,6 +2,8 @@
 
 公主连结游戏数据与资源核心。把 [autopcr](https://github.com/cc004/autopcr) 的 `_download_data.py` 及其数据/图片/清单获取能力抽取出来，做成与 [pcr-account](https://github.com/cofedream/pcr-account) 同风格的基础包：
 
+台服的资源链路与 rainbow 方案参考了社区台服分支 [jajajag/autopcr](https://github.com/jajajag/autopcr)（其 `data/rainbow_tw.json`、`data/decode_rainbow_tw.py` 等），详见[参考与致谢](#参考与致谢)。
+
 - 获取/更新官方游戏数据库，并用 rainbow 表还原可读表名（支持国服 `cn` 与台服 `tw`）；
 - 可从客户端 APK 的 IL2CPP metadata 自主生成国服/台服 rainbow 映射，并支持每日自动检测与用户自助更新（不再必须等待上游维护者）；
 - 获取 AssetBundle 资源清单并按需下载任意游戏资源；
@@ -268,6 +270,8 @@ https://raw.githubusercontent.com/cofedream/pcr-data/rainbow-auto/rainbow-state.
 - 生成器依赖客户端 metadata 中“SELECT 投影列顺序 == 记录类构造函数非 `IsNull` 参数顺序”的生成代码结构；已在国服 12.6.1（982 表/10768 字段）与台服 6.0.1（993 表/10903 字段）上验证逐字段一致。若未来出现多个等长构造函数/投影，生成器会明确失败而不是静默错配。
 - 不支持加密或非 v31 的 metadata；遇到新格式需要更新生成器/包。
 - 现有旧版本数据库可继续使用；只有下载/还原新版本 DB 时才会使用当前生效的 rainbow。
+
+> 本仓库的 metadata-only 提取方案与已验证的表/列别名参考自 [jajajag/autopcr 的 decode_rainbow_tw.py](https://github.com/jajajag/autopcr/blob/main/data/decode_rainbow_tw.py)；本仓库将其改写为无需 capstone/libil2cpp 的纯 metadata 实现，并补充国服表名别名修正与自动同步/自助流程。
 
 ## 库 API
 
@@ -579,6 +583,15 @@ pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.8.0
 ```
 
 本地开发需要改 pcr-data 时，再在目标项目的 venv 里用 `pip install -e /path/to/pcr-data` 覆盖；不要把 `-e ../pcr-data` 写进提交的依赖文件。
+
+## 参考与致谢
+
+- [cc004/autopcr](https://github.com/cc004/autopcr)：国服数据/资源获取流程与 `data/rainbow.json` 的来源。
+- [jajajag/autopcr](https://github.com/jajajag/autopcr)（台服分支）：台服资源清单/pool 适配、`data/rainbow_tw.json` 与 `data/decode_rainbow_tw.py`（metadata/别名解析方案）的来源；本仓库在此基础上实现了纯 metadata 解析、无需原生反汇编的生成器。
+- [wbero/autopcr-db-builder](https://github.com/wbero/autopcr-db-builder)：国服数据库自动构建流程的参考之一。
+- [pcr-account](https://github.com/cofedream/pcr-account)：项目结构与代码风格参考。
+
+上游来源与许可证说明见 [NOTICE](NOTICE)。
 
 ## License
 

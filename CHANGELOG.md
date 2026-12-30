@@ -6,7 +6,7 @@
 - 新增包内模块 `pcr_data.rainbow`（纯标准库，可单文件直接运行）与 CLI：`python -m pcr_data [--region cn|tw] rainbow generate <apk> [-o PATH]`、`rainbow install <json>`、`rainbow check`；默认安装到当前区服用户数据目录，校验结构/必需表，备份旧文件为 `.bak` 后原子替换。`DataSettings` 记录 `rainbow_source`（explicit/env/user/bundled），`status`/`status_text` 展示当前生效 rainbow 路径与来源。
 - 新增 `tools/decode_rainbow.py`（兼容旧独立入口）、`tools/rainbow_sync.py` 与 `.github/workflows/rainbow-auto.yml`：每日通过 B 站官方 gameinfo（失败回退官网 config）检测客户端 APK 版本，仅用 HTTP Range 读取约 13MB metadata 并比对 sha256，变化时生成、校验并提交到独立 `rainbow-auto` 分支（`rainbow.json`/`rainbow_tw.json`/`rainbow-state.json`），不自动合并 main/tag/release；失败保留 artifact 并创建/更新 issue；台服可通过 `workflow_dispatch` 的 `apk_url` 手动更新。
 - 用户无需等待发版即可自助：可使用 `rainbow-auto` 分支的 raw 映射或独立脚本 `lib/pcr_data/rainbow.py` 生成后覆盖用户数据目录，再用 `db --update` / `db --version` 更新数据库；现有 `PCR_DATA_RAINBOW` 与区服目录优先级保持不变，不引入默认联网/后台任务。
-- 补充解包/元数据、同步、CLI、设置与状态相关测试（全量 414 passed）。
+- 补充解包/元数据、同步、CLI、设置与状态相关测试（全量 414 passed）；README/NOTICE 增加对台服分支 [jajajag/autopcr](https://github.com/jajajag/autopcr) 的显式引用与致谢。
 
 ## 0.7.1
 

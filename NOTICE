@@ -17,7 +17,8 @@ Copyright (C) 2026 pcr-data contributors
   Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
   （CC BY-NC-SA 4.0）
 
-- jajajag/autopcr（台服分支，`data/rainbow_tw.json` 的来源）
+- jajajag/autopcr（台服分支，`data/rainbow_tw.json` 与
+  `data/decode_rainbow_tw.py` 的来源）
   https://github.com/jajajag/autopcr
   Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
   （CC BY-NC-SA 4.0）
