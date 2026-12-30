@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.1
+
+- 修复国服维护公告接口因客户端版本过期（`APP-VER`）返回 `result_code 204 / status 3` 导致无法获取最新资源版本的问题：内置版本更新至 `12.6.1`，并在接口拒绝时自动从 `data_headers.store_url` 解析最新客户端版本、更新请求头后重试一次。
+- 更新内置 `lib/pcr_data/data/rainbow.json` 为 autopcr 最新映射（982 项），支持还原国服 `202612301359` 新版数据库（982/987 张表，包含 `unlock_unit_condition` 等必需表）。
+- `DownloadSummary` 新增 `unit_skipped`：`download_all()` 与识别模板更新遇到资源清单中不存在的角色图标（如未开放的 6★ 图标）时跳过并计数，不再计入失败数或产生下载告警。
+- 新增 `AssetClient.has_asset()` 及维护公告版本自动纠正、缺失图标跳过的回归测试。
+
 ## 0.7.0
 
 - 新增台服（`region="tw"`）资源下载支持：`DataSettings.load(..., region="tw", resource_version=...)`、环境变量 `PCR_DATA_REGION` / `PCR_DATA_RESOURCE_VERSION` 与 CLI 全局 `--region {cn,tw}`。

@@ -14,6 +14,7 @@ from pcr_data.assets import (
     validate_registry,
     write_compact_cache,
 )
+from pcr_data.regions import CN_APP_VERSION, CN_MAINTENANCE_HEADERS
 
 
 class FakeResponse:
@@ -52,7 +53,10 @@ class FakeHttpClient:
 
     async def post(self, url, **kwargs):
         self.post_calls.append((url, kwargs))
-        return FakeResponse(payload=self.post_payload)
+        payload = self.post_payload
+        if callable(payload):
+            payload = payload(url, kwargs)
+        return FakeResponse(payload=payload)
 
     async def aclose(self):
         self.closed = True
@@ -133,6 +137,46 @@ class AssetClientTests(unittest.IsolatedAsyncioTestCase):
         client = AssetClient(self.settings, http_client=http)
         with self.assertRaises(AssetError):
             await client.latest_manifest_version(required=True)
+
+    async def test_latest_manifest_version_retries_with_store_url_version(self):
+        error_payload = {
+            "data_headers": {
+                "result_code": 204,
+                "store_url": (
+                    "https://pkg.biligame.com/games/"
+                    "gzlj_12.7.0_20270101_000000_abcd.apk"
+                ),
+            },
+            "data": {
+                "server_error": {
+                    "status": 3,
+                    "title": "错误提示",
+                    "message": "发生了错误。",
+                }
+            },
+        }
+        ok_payload = {"data": {"manifest_ver": "202612301359"}}
+        payloads = iter([error_payload, ok_payload, ok_payload])
+        http = FakeHttpClient(post_payload=lambda url, kwargs: next(payloads))
+        client = AssetClient(self.settings, http_client=http)
+        self.assertEqual(await client.latest_manifest_version(), 202612301359)
+        self.assertEqual(len(http.post_calls), 2)
+        self.assertEqual(
+            http.post_calls[0][1]["headers"]["APP-VER"], CN_APP_VERSION
+        )
+        self.assertEqual(
+            http.post_calls[1][1]["headers"]["APP-VER"], "12.7.0"
+        )
+        # 同一 client 记住修正后的版本，后续请求直接成功
+        self.assertEqual(await client.latest_manifest_version(), 202612301359)
+        self.assertEqual(len(http.post_calls), 3)
+        self.assertEqual(
+            http.post_calls[2][1]["headers"]["APP-VER"], "12.7.0"
+        )
+        # 自动修正只作用于该 client，不污染全局区服配置
+        self.assertEqual(
+            CN_MAINTENANCE_HEADERS["APP-VER"], CN_APP_VERSION
+        )
 
     async def test_fetch_manifest_recurses_and_writes_compact_cache(self):
         base = (
@@ -223,6 +267,14 @@ class AssetClientTests(unittest.IsolatedAsyncioTestCase):
         client._loaded_ver = 1
         with self.assertRaises(AssetError):
             await client.download("a/missing.unity3d")
+
+    async def test_has_asset(self):
+        client = AssetClient(self.settings, http_client=FakeHttpClient())
+        client.registries = {"a/foo.unity3d": ("deadbeef", "cat")}
+        client.ver = 1
+        client._loaded_ver = 1
+        self.assertTrue(await client.has_asset("a/foo.unity3d"))
+        self.assertFalse(await client.has_asset("a/missing.unity3d"))
 
     async def test_icon_asset_urls(self):
         client = AssetClient(self.settings, http_client=FakeHttpClient())

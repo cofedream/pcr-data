@@ -34,7 +34,7 @@ CN_MAINTENANCE_URL = (
     "https://l3-prod-all-gs-gzlj.bilibiligame.net/"
     "source_ini/get_maintenance_status?format=json"
 )
-CN_APP_VERSION = "11.7.2"
+CN_APP_VERSION = "12.6.1"
 CN_MAINTENANCE_HEADERS = {
     "Accept-Encoding": "gzip",
     "User-Agent": "Dalvik/2.1.0 (Linux, U, Android 5.1.1, PCRT00 Build/LMY48Z)",

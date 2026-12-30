@@ -49,17 +49,17 @@ pcr-data/
 
 ### 按版本安装（推荐）
 
-发版以 Git tag 为准（版本号见 `pyproject.toml`，当前为 `0.7.0`）：
+发版以 Git tag 为准（版本号见 `pyproject.toml`，当前为 `0.7.1`）：
 
 ```bash
 # 在 HoshinoBot（或任何消费方）的 venv 里：
-pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.7.0"
+pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.7.1"
 ```
 
 - **始终 pin 到 tag，不要写 `@main`**：tag 不可变，`pip freeze` 可复现；`@main` 还会遇到「版本号没变，pip 认为已满足不去拉新提交」的问题。
 - 其他插件在自己的依赖里声明同一个 pin（例如 `requirements.txt`）+ 用到的版本范围；整个 bot 进程只装一份 `pcr-data`。
 - 未安装时，其他插件 `from pcr_data import ...` 会直接 `ModuleNotFoundError`，而不是悄悄落到某个仓库副本上。
-- 后续如果发布到 PyPI，可以改用 `pcr-data==0.7.0`，语义相同。
+- 后续如果发布到 PyPI，可以改用 `pcr-data==0.7.1`，语义相同。
 
 ### 本地开发 / 作为 Hoshino 插件部署
 
@@ -264,7 +264,7 @@ icon = await service.get_unit_icon(100101, 3)
 - 台服更新后请用 `PCR_DATA_RESOURCE_VERSION` 或 `DataSettings(resource_version=...)` 指定新版资源版本，或在 CLI 中使用 `manifest --version` / `db --version`；`--version` 可写 `00620001`（argparse 会转成整数 `620001`，内部按区服补零）；
 - 台服资源 CDN 无需登录即可下载；`AssetClient` 会自动使用 `img-pc.so-net.tw` 清单/pool 模板及台服请求头；
 - 台服 masterdata 的 `master` TextAsset 解出后同样是 SQLite；`DatabaseManager` 会用 `rainbow_tw.json` 还原表名并校验。当前版本有 1002 张表，`rainbow_tw.json` 可还原 993 张，其余新表保留哈希名；
-- 台服 `00620001` 的 6★ 角色图标并非全部开放（约 72/341 有对应资源），`download_all()` 会把缺失图标计入失败数并继续，不会中断；1★/3★ 图标、普通装备与 Ex 装备图标均可按原命名下载；
+- 台服 `00620001` 的 6★ 角色图标并非全部开放（约 72/341 有对应资源），`download_all()` 会跳过资源清单中不存在的图标并计入 `unit_skipped`，不再计为失败，也不会中断；1★/3★ 图标、普通装备与 Ex 装备图标均可按原命名下载；
 - `migrate` 迁移命令只支持国服 autopcr 缓存布局；台服请直接让 `pcr-data` 下载。
 
 ### 主库数据 API
@@ -285,7 +285,8 @@ icon = await service.get_unit_icon(100101, 3)
 约定与注意：
 
 - **数据库校验**：`verify_database` 依次检查文件存在与大小、`SQLite format 3\0` 文件头、只读连接 `PRAGMA quick_check == ok`、上述接口依赖的表和关键列齐全、版本号可确定（国服为 12 位数字；台服传 `region="tw"` 时为 8 位，如 `00620001`）；任一失败抛 `DatabaseError`。`database_path(db_dir, version, *, region="cn")` 会按区服生成文件名。`ensure_database(verify=True)` 下载时会校验资源 md5（`AssetClient.download`）、写临时文件并 `fsync`、还原表名、校验通过后原子改名为 `{version}.db`（台服为 8 位补零文件名）；本地缓存校验失败会保留原文件并重新下载，下载失败不会破坏已有缓存，旧版本文件保留。
-- **版本来源差异**：国服 `latest_manifest_version()` / `check_database_update()` 默认读维护公告接口的 `manifest_ver`（客户端当前应拉取的清单版本）；传 `required=True`（或调用 `latest_required_manifest_version()`）读 `required_manifest_ver`（强制更新要求的最低版本，与 `wbero/autopcr-db-builder` 一致）。更新窗口期两者可能不同。台服没有公开维护公告接口，返回 `DataSettings.resource_version`（APK 内置/配置兜底，默认 `00620001`），`required=True` 与之相同。
+- **版本来源差异**：国服 `latest_manifest_version()` / `check_database_update()` 默认读维护公告接口的 `manifest_ver`（客户端当前应拉取的清单版本）；传 `required=True`（或调用 `latest_required_manifest_version()`）读 `required_manifest_ver`（强制更新要求的最低版本，与 `wbero/autopcr-db-builder` 一致）。更新窗口期两者可能不同。若维护公告接口因客户端版本过期拒绝请求（`result_code 204 / status 3`），客户端会自动从响应 `data_headers.store_url` 解析最新客户端版本、更新 `APP-VER` 后重试一次。台服没有公开维护公告接口，返回 `DataSettings.resource_version`（APK 内置/配置兜底，默认 `00620001`），`required=True` 与之相同。
+- **rainbow 映射与数据库版本耦合**：`rainbow.json` 是游戏 masterdata 表名/列名的哈希映射，游戏大版本更新可能整体更换哈希方案（例如国服 `202612111840` → `202612301359`），此时必须同步更新内置映射（或通过 `PCR_DATA_RAINBOW` 指定自定义映射），否则数据库还原/校验会失败；`APP-VER` 的自动纠错不能替代映射更新。
 - **角色事实**：`read_unit_facts` 默认返回 `unit_data` 中 `100000 <= unit_id <= 99999999` 的全部行；传 `base_form_only=True` 时只保留 `unit_id % 100 == 1` 的基础形态。`damage_type` 仅由 `atk_type` 1/2 派生为 `PHYSICAL`/`MAGIC`；`search_area_width` 仅数值类型且 0..5000 时有效；空名称保留，不合并同名 `character_id`。
 - **黎明界 EX**：`region = quest_id // 100000 - 7700`；默认返回全部区域，`regions` 可传入需要保留的区域集合。EX 依赖的三张源表缺失或为空时抛 `DatabaseError`，表中有数据但没有匹配记录时返回空列表；一行对应一个 `(quest_id, enemy_id)` 命中，名称归一化/归组/多敌剔除由调用方完成。
 - **黎明界区域 BOSS**：只读取 `labyrinth_quest_data.quest_type=3` 的关卡，以波次中 `enemy_id == wave_group_id` 的敌人为 BOSS，`unit_id` 与名称取自 `labyrinth_enemy_parameter`。同一 BOSS 的后续轮转合并为一条，`ordinal` 为同区域首次出现顺序（当前区域 3/5 各 5 个，为 1..5）；`areas` 可只返回指定区域。三张源表缺失或为空、无法解析区域/轮转序号、或同一区域轮转序列前后不一致时抛 `DatabaseError`。
@@ -350,7 +351,7 @@ normal_rows = await service.get_unit_ub_durations(ub_kind="normal")
 - 赠送角色判定：读取开局遗物 `labyrinth_relic_effect.effect_type=2` 的效果，映射 `labyrinth_summon_unit` 特殊编号（如 40005 → 31040005 菈比莉斯塔印记）解析角色名，再从公会可选角色中剔除同名角色。
 - 底层同步读取函数：`read_labyrinth_bosses`、`read_labyrinth_difficulties`、`read_labyrinth_guilds`、`read_labyrinth_guild_units`，均已从 `pcr_data` 导出。
 
-`download_all()` 的统计对象 `DownloadSummary` 包含 `db_version`（内部整数）、`db_version_text`（按区服格式化，如台服 `00620001`）、角色图标成功/失败数、Ex 装备图标成功/失败数、识别模板数量；单张图片失败只会计数并记录日志，不会中断整个流程（与 autopcr 行为一致）。
+`download_all()` 的统计对象 `DownloadSummary` 包含 `db_version`（内部整数）、`db_version_text`（按区服格式化，如台服 `00620001`）、角色图标成功/跳过/失败数（`unit_icon_count` / `unit_skipped` / `unit_failures`）、Ex 装备图标成功/失败数、识别模板数量；资源清单中不存在的图标会计入 `unit_skipped`，单张图片下载或解析失败只会计数并记录日志，不会中断整个流程（与 autopcr 行为一致）。
 
 ### 三类主要图片资源 API
 
@@ -471,14 +472,14 @@ PCR_DATA_FUNCTIONAL=1 pytest -m functional -q
 
 1. 更新 `pyproject.toml` 的版本号（遵循 SemVer：破坏性改动升 minor、修复升 patch，0.x 阶段 minor 也可能不兼容），更新 `CHANGELOG.md`；
 2. `pytest -q` 与 `PCR_DATA_FUNCTIONAL=1 pytest -m functional -q` 通过；
-3. 提交并打 annotated tag：`git tag -a v0.7.0 -m "pcr-data 0.7.0"`；
+3. 提交并打 annotated tag：`git tag -a v0.7.1 -m "pcr-data 0.7.1"`；
 4. 推送 `main` 和 tag：`git push origin main --follow-tags`；
-5. 消费方按 tag 安装：`pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.7.0"`。
+5. 消费方按 tag 安装：`pip install "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.7.1"`。
 
 其他项目依赖本仓库时，**用仓库地址 + 版本 tag，不要用相对路径或 `@main`**：
 
 ```text
-pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.7.0
+pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.7.1
 ```
 
 本地开发需要改 pcr-data 时，再在目标项目的 venv 里用 `pip install -e /path/to/pcr-data` 覆盖；不要把 `-e ../pcr-data` 写进提交的依赖文件。

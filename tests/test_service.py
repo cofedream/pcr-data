@@ -68,6 +68,7 @@ class FakeAssets:
         self.ex_calls = []
         self.image_calls = []
         self.unit_fail_ids = set()
+        self.missing_assets = set()
         self.closed = False
 
     def set_version(self, ver):
@@ -78,6 +79,9 @@ class FakeAssets:
 
     async def latest_manifest_version(self):
         return 202601010000
+
+    async def has_asset(self, url):
+        return url not in self.missing_assets
 
     async def unit_icon(self, unit_id):
         self.unit_calls.append(unit_id)
@@ -130,6 +134,7 @@ class DataServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(summary.db_version, 202601010000)
         self.assertEqual(summary.unit_count, 2)
         self.assertEqual(summary.unit_icon_count, 6)
+        self.assertEqual(summary.unit_skipped, 0)
         self.assertEqual(summary.unit_failures, 0)
         self.assertEqual(summary.ex_equip_count, 2)
         self.assertEqual(summary.ex_equip_icon_count, 2)
@@ -151,6 +156,19 @@ class DataServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(summary.unit_icon_count, 3)
         self.assertEqual(summary.unit_failures, 3)
         self.assertEqual(summary.recognizer_templates, 3)
+
+    async def test_download_all_skips_icons_absent_from_manifest(self):
+        self.assets.missing_assets.add("a/unit_icon_unit_100161.unity3d")
+        summary = await self.service.download_all()
+        self.assertEqual(summary.unit_count, 2)
+        self.assertEqual(summary.unit_icon_count, 5)
+        self.assertEqual(summary.unit_skipped, 1)
+        self.assertEqual(summary.unit_failures, 0)
+        self.assertEqual(summary.recognizer_templates, 5)
+        self.assertIn("跳过 1", summary.text())
+        self.assertIn("失败 0", summary.text())
+        # 缺失资源不触发下载，也不会在识别模板阶段产生告警/请求
+        self.assertEqual(len(self.assets.unit_calls), 5)
 
     async def test_resource_getters(self):
         self.assertEqual(await self.service.get_unit_ids(), [100101, 100201])

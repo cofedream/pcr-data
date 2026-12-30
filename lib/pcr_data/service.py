@@ -109,13 +109,14 @@ class DownloadSummary:
     ex_equip_icon_count: int = 0
     ex_equip_failures: int = 0
     recognizer_templates: int = 0
+    unit_skipped: int = 0
 
     def text(self) -> str:
         version = self.db_version_text or self.db_version or "未知"
         return (
             f"数据库版本：{version}\n"
             f"角色图标：{self.unit_icon_count}/{self.unit_count * 3} 张"
-            f"（失败 {self.unit_failures}）\n"
+            f"（跳过 {self.unit_skipped}，失败 {self.unit_failures}）\n"
             f"Ex装备图标：{self.ex_equip_icon_count}/{self.ex_equip_count} 张"
             f"（失败 {self.ex_equip_failures}）\n"
             f"识别模板：{self.recognizer_templates} 个"
@@ -528,8 +529,18 @@ class DataService:
     async def update_unit_recognizer(self, *, force: bool = False) -> int:
         """根据数据库角色列表更新 ``unit_recognizer.pkl``，返回模板总数。"""
         unit_ids = await self.get_unit_ids()
+
+        async def get_available_icon(unit_id: int, star: int) -> Optional[Any]:
+            icon_url = (
+                "a/unit_icon_unit_"
+                f"{ImageManager.normalize_unit_icon(unit_id, star)}.unity3d"
+            )
+            if not await self.assets.has_asset(icon_url):
+                return None
+            return await self.get_unit_icon(unit_id, star)
+
         return await self.recognizer.update(
-            unit_ids, self.get_unit_icon, force=force
+            unit_ids, get_available_icon, force=force
         )
 
     async def download_all(
@@ -556,6 +567,13 @@ class DataService:
         for index, raw_unit_id in enumerate(unit_ids, start=1):
             unit_id = int(raw_unit_id) // 100
             for star in (1, 3, 6):
+                icon_url = (
+                    "a/unit_icon_unit_"
+                    f"{ImageManager.normalize_unit_icon(unit_id, star)}.unity3d"
+                )
+                if not await self.assets.has_asset(icon_url):
+                    summary.unit_skipped += 1
+                    continue
                 image = await self.get_unit_icon(unit_id, star)
                 if image is None:
                     summary.unit_failures += 1

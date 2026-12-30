@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Set, Tuple
 
@@ -193,6 +194,7 @@ class AssetClient:
         self._http_client = http_client
         self._owns_client = http_client is None
         self._client_factory = client_factory
+        self._maintenance_app_version: Optional[str] = None
 
     # ------------------------------------------------------------ HTTP
 
@@ -253,25 +255,66 @@ class AssetClient:
                 )
             return int(self.settings.resource_version)
         client = self._get_client()
-        try:
-            response = await client.post(
-                config.maintenance_url,
-                headers=config.maintenance_headers,
-                json={},
-            )
-            response.raise_for_status()
-            payload = response.json()
-        except Exception as exc:  # noqa: BLE001 - 统一包装成 AssetError
-            raise AssetError(f"获取最新游戏版本失败：{exc}") from exc
+        payload = await self._post_maintenance(client, config)
         data = payload.get("data") or {}
         key = "required_manifest_ver" if required else "manifest_ver"
         manifest_ver = data.get(key)
+        if not manifest_ver:
+            # 客户端升级后旧的 APP-VER 会被服务端拒绝（result_code 204 /
+            # status 3），但响应仍会带回最新客户端的 APK 地址；从中解析新
+            # 版本号后更新请求头并重试一次，避免每次客户端升级都要改常量。
+            store_version = self._store_app_version(payload)
+            current_version = (
+                self._maintenance_app_version
+                or config.maintenance_headers.get("APP-VER")
+            )
+            if store_version and store_version != current_version:
+                logger.info(
+                    f"维护公告接口客户端版本已过期"
+                    f"（{current_version} -> {store_version}），重试一次"
+                )
+                self._maintenance_app_version = store_version
+                payload = await self._post_maintenance(client, config)
+                data = payload.get("data") or {}
+                manifest_ver = data.get(key)
         if not manifest_ver:
             raise AssetError(f"维护公告接口未返回 {key}：{payload}")
         try:
             return int(manifest_ver)
         except (TypeError, ValueError) as exc:
             raise AssetError(f"无效的 {key}：{manifest_ver}") from exc
+
+    @staticmethod
+    def _store_app_version(payload: Any) -> Optional[str]:
+        """从维护公告响应的 ``data_headers.store_url`` 解析客户端版本号。"""
+        if not isinstance(payload, dict):
+            return None
+        data_headers = payload.get("data_headers")
+        if not isinstance(data_headers, dict):
+            return None
+        store_url = data_headers.get("store_url")
+        if not isinstance(store_url, str):
+            return None
+        match = re.search(r"gzlj_(\d+\.\d+\.\d+)", store_url)
+        return match.group(1) if match else None
+
+    async def _post_maintenance(self, client: Any, config: Any) -> Any:
+        headers = dict(config.maintenance_headers)
+        if self._maintenance_app_version is not None:
+            headers["APP-VER"] = self._maintenance_app_version
+        try:
+            response = await client.post(
+                config.maintenance_url,
+                headers=headers,
+                json={},
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except Exception as exc:  # noqa: BLE001 - 统一包装成 AssetError
+            raise AssetError(f"获取最新游戏版本失败：{exc}") from exc
+        if not isinstance(payload, dict):
+            raise AssetError(f"维护公告接口响应格式异常：{payload}")
+        return payload
 
     async def latest_required_manifest_version(self) -> int:
         """读取维护公告接口的 ``required_manifest_ver``。"""
@@ -452,6 +495,11 @@ class AssetClient:
             return self.registries[url]
         except KeyError as exc:
             raise AssetError(f"资源清单中不存在：{url}") from exc
+
+    async def has_asset(self, url: str) -> bool:
+        """判断资源是否存在于当前资源清单中（必要时先加载清单）。"""
+        await self.ensure_loaded()
+        return url in self.registries
 
     async def download(self, url: str) -> bytes:
         """下载清单中的任意资源，例如 ``a/unit_icon_unit_100101.unity3d``。"""

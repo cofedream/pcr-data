@@ -3,7 +3,7 @@ Copyright (C) 2026 pcr-data contributors
 
 本项目从 autopcr 的 `_download_data.py` 及其数据/资源模块迁移并重写而来，
 包含游戏数据库下载与表名还原、AssetBundle 清单解析、图片下载缓存以及
-角色识别模板构建等功能。`lib/pcr_data/data/rainbow.json` 同样来自 autopcr；
+角色识别模板构建等功能。`lib/pcr_data/data/rainbow.json` 同样来自 autopcr（已同步至上游 main 的最新映射）；
 `lib/pcr_data/data/rainbow_tw.json` 来自 autopcr 的台服分支
 （jajajag/autopcr），用于还原台服 masterdata 的哈希表名/列名。
 
